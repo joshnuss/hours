@@ -37,8 +37,13 @@ class HoursTests(unittest.TestCase):
         day = dt.date(2026, 11, 18)
         self.write(day, '# Wednesday\n\n- 1h Meeting with John\n- 15m Sending e-mails\n- 1h30m Build\n')
         self.assertEqual(sum(e[0] for e in hours.read_entries(day)), Decimal(165))
-        self.assertEqual(hours.export_tsv([day]), 'Date\tHours\tActivity\n2026-11-18\t1\tMeeting with John\n2026-11-18\t0.25\tSending e-mails\n2026-11-18\t1.5\tBuild\n')
+        self.assertEqual(hours.export_tsv([day]), '11/18/2026\t\t1\t\t\t\tMeeting with John\n11/18/2026\t\t0.25\t\t\t\tSending e-mails\n11/18/2026\t\t1.5\t\t\t\tBuild\n')
         self.assertTrue(str(hours.day_path(day)).endswith('/2026/11/18.md'))
+
+    def test_unitless_durations_are_hours(self):
+        day = dt.date(2026, 11, 18)
+        self.write(day, '- 0.25 Planning\n- 2 Build\n')
+        self.assertEqual(hours.read_entries(day), [(15, 'Planning'), (120, 'Build')])
 
     def test_invalid_entries_are_not_silently_dropped(self):
         day = dt.date(2026, 11, 18)
@@ -89,7 +94,7 @@ class HoursTests(unittest.TestCase):
                 hours.copy_clipboard('hello')
 
     def test_empty_week(self):
-        self.assertEqual(hours.export_tsv(hours.week_days(dt.date(2026, 11, 16))), 'Date\tHours\tActivity\n')
+        self.assertEqual(hours.export_tsv(hours.week_days(dt.date(2026, 11, 16))), '')
 
 
 if __name__ == '__main__':

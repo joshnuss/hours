@@ -15,7 +15,7 @@ import tempfile
 
 DAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
 ENTRY = re.compile(r'^\s*-\s+(\S+)\s+(.+?)\s*$')
-DURATION = re.compile(r'(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?$')
+DURATION = re.compile(r'(?:(\d+(?:\.\d+)?)(?:h|$))?(?:(\d+(?:\.\d+)?)m)?$')
 
 
 def data_dir():
@@ -50,7 +50,7 @@ def read_entries(day):
         match = ENTRY.fullmatch(line)
         duration = DURATION.fullmatch(match[1]) if match else None
         if not duration or not any(duration.groups()):
-            raise ValueError(f'{path}:{number}: expected "- 1h Activity" or "- 15m Activity" (also supports 1h30m).')
+            raise ValueError(f'{path}:{number}: expected "- 1h Activity" or "- 15m Activity" (also supports 1h30m and bare hours such as 0.25).')
         minutes = Decimal(duration[1] or '0') * 60 + Decimal(duration[2] or '0')
         entries.append((minutes, match[2]))
     return entries
@@ -98,7 +98,7 @@ def week_days(start):
 
 
 def export_tsv(days):
-    rows = ['Date\tHours\tActivity']
+    rows = []
     for day in days:
         for minutes, activity in read_entries(day):
             hours = format(minutes / 60, '.6f').rstrip('0').rstrip('.')
@@ -106,8 +106,8 @@ def export_tsv(days):
             activity = activity.replace('\t', ' ')
             if activity.lstrip().startswith(('=', '+', '-', '@')):
                 activity = "'" + activity
-            rows.append(f'{day.isoformat()}\t{hours}\t{activity}')
-    return '\n'.join(rows) + '\n'
+            rows.append(f'{day.month}/{day.day}/{day.year}\t\t{hours}\t\t\t\t{activity}\n')
+    return ''.join(rows)
 
 
 def copy_clipboard(text):
@@ -238,10 +238,10 @@ Usage:
   hours                     Edit today
   hours -1                  Edit yesterday (also accepts +1, -2, ...)
   hours -tue                Edit the most recent Tuesday, including today
-  hours weekly [-1]         Browse this week or a relative week (Monday–Sunday)
-  hours weekly [-1] --plain Print a weekly report
-  hours export day|week [+-n] [--stdout]
-                            Copy TSV to clipboard, or print it with --stdout
+  hours stats [-1]          Browse this week or a relative week (Monday–Sunday)
+  hours stats [-1] --plain  Print a weekly report
+  hours export [day|week] [+-n] [--stdout]
+                            Copy TSV (default: this week), or print it with --stdout
 
 Entries: - 1h Meeting with John
          - 15m Sending e-mails
@@ -250,7 +250,7 @@ Entries: - 1h Meeting with John
 Storage: ~/hours/YYYY/MM/DD.md (override with HOURS_DIR)
 Editor:  HOURS_EDITOR, VISUAL, EDITOR, then nvim/vim/vi/nano
          Neovim starts clean by default; HOURS_EDITOR=nvim uses your config
-Weekly:  j/k select day; h/l change week; Enter edit; y copy week; t today; q quit
+Stats:   j/k select day; h/l change week; Enter edit; y copy week; t today; q quit
 '''
 
 
@@ -265,23 +265,24 @@ def main(argv=None):
             stdout = '--stdout' in args
             if stdout:
                 args.remove('--stdout')
-            if not 1 <= len(args) <= 2 or args[0] not in ('day', 'week'):
-                raise ValueError('Usage: hours export day|week [+-n] [--stdout]')
-            weekly = args[0] == 'week'
-            day = resolve_date(args[1] if len(args) == 2 else None, weekly=weekly)
+            period = args.pop(0) if args and args[0] in ('day', 'week') else 'week'
+            if len(args) > 1:
+                raise ValueError('Usage: hours export [day|week] [+-n] [--stdout]')
+            weekly = period == 'week'
+            day = resolve_date(args[0] if args else None, weekly=weekly)
             text = export_tsv(week_days(day) if weekly else [day])
             if stdout:
                 sys.stdout.write(text)
             else:
                 target = copy_clipboard(text)
-                print(f'Sent {len(text.splitlines()) - 1} entries to {target}.')
-        elif args and args[0] == 'weekly':
+                print(f'Sent {len(text.splitlines())} entries to {target}.')
+        elif args and args[0] == 'stats':
             args.pop(0)
             plain = '--plain' in args
             if plain:
                 args.remove('--plain')
             if len(args) > 1:
-                raise ValueError('Usage: hours weekly [+-n] [--plain]')
+                raise ValueError('Usage: hours stats [+-n] [--plain]')
             start = resolve_date(args[0] if args else None, weekly=True)
             if plain or not (sys.stdin.isatty() and sys.stdout.isatty()):
                 print_week(start)

@@ -6,8 +6,9 @@ A TUI for tracking hours in Markdown format.
 hours                 # edit today
 hours -1              # edit yesterday
 hours -tue            # most recent Tuesday, including today
-hours weekly          # this week (Monday–Sunday)
-hours weekly -1       # last week
+hours stats           # this week (Monday–Sunday)
+hours stats -1        # last week
+hours export          # copy this week for Google Sheets
 hours export day      # copy today for Google Sheets
 hours export week -1  # copy last week
 ```
