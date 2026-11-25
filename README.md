@@ -5,7 +5,9 @@ A TUI for tracking hours in Markdown format.
 ```sh
 hours                 # edit today
 hours -1              # edit yesterday
-hours -tue            # most recent Tuesday, including today
+hours tue             # Tuesday of this Monday–Sunday week (also tuesday)
+hours -tuesday        # Tuesday on or before today (also -tue)
+hours +tuesday        # Tuesday on or after today (also +tue)
 hours stats           # this week (Monday–Sunday)
 hours stats -1        # last week
 hours export          # copy this week for Google Sheets
@@ -34,4 +36,7 @@ Add this line to `~/.bashrc` or `~/.zshrc`, then open a new terminal:
 
 ```sh
 export PATH="$HOME/hours:$PATH"
+
+# add command completions
+source "$HOME/hours/completions/hours"
 ```

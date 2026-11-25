@@ -13,7 +13,12 @@ import subprocess
 import sys
 import tempfile
 
-DAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
+DAY_NAMES = ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')
+WEEKDAY_INDEX = {
+    alias: index
+    for index, name in enumerate(DAY_NAMES)
+    for alias in (name, name[:3])
+}
 ENTRY = re.compile(r'^\s*-\s+(\S+)\s+(.+?)\s*$')
 DURATION = re.compile(r'(?:(\d+(?:\.\d+)?)(?:h|$))?(?:(\d+(?:\.\d+)?)m)?$')
 
@@ -34,9 +39,17 @@ def resolve_date(selector=None, today=None, weekly=False):
         return today
     if re.fullmatch(r'[+-]?\d+', selector):
         return today + dt.timedelta(days=int(selector) * (7 if weekly else 1))
-    if not weekly and selector.startswith('-') and selector[1:].lower() in DAYS:
-        return today - dt.timedelta(days=(today.weekday() - DAYS.index(selector[1:].lower())) % 7)
-    raise ValueError('Use a day offset such as -1, +2, or -tue; week offsets must be numbers.')
+    if not weekly:
+        name = selector[1:] if selector.startswith(('+', '-')) else selector
+        target = WEEKDAY_INDEX.get(name.lower())
+        if target is not None:
+            offset = target - today.weekday()
+            if selector.startswith('+') and offset < 0:
+                offset += 7
+            elif selector.startswith('-') and offset > 0:
+                offset -= 7
+            return today + dt.timedelta(days=offset)
+    raise ValueError('Use a day selector such as -1, +2, tue, -tue, or +tuesday. Week offsets must be numbers.')
 
 
 def read_entries(day):
@@ -237,7 +250,9 @@ HELP = '''Track hours in Markdown using Neovim (or your preferred editor).
 Usage:
   hours                     Edit today
   hours -1                  Edit yesterday (also accepts +1, -2, ...)
-  hours -tue                Edit the most recent Tuesday, including today
+  hours tue                 Edit Tuesday of this Monday–Sunday week (also tuesday)
+  hours -tuesday            Edit Tuesday on or before today (also -tue)
+  hours +tuesday            Edit Tuesday on or after today (also +tue)
   hours stats [-1]          Browse this week or a relative week (Monday–Sunday)
   hours stats [-1] --plain  Print a weekly report
   hours export [day|week] [+-n] [--stdout]
@@ -290,7 +305,7 @@ def main(argv=None):
                 weekly_ui(start)
         else:
             if len(args) > 1:
-                raise ValueError('Usage: hours [+-n|-mon|-tue|...]')
+                raise ValueError('Usage: hours [offset|weekday] (examples: -1, tue, +tuesday)')
             day = resolve_date(args[0] if args else None)
             print(edit_day(day))
         return 0

@@ -33,6 +33,24 @@ class HoursTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             hours.resolve_date('-tue', today, True)
 
+    def test_unsigned_weekdays_stay_in_current_week(self):
+        monday = dt.date(2025, 12, 29)
+        sunday = dt.date(2026, 1, 4)
+        self.assertEqual(hours.resolve_date('sun', monday), sunday)
+        self.assertEqual(hours.resolve_date('Monday', sunday), monday)
+        self.assertEqual(hours.resolve_date('tuesday', sunday), dt.date(2025, 12, 30))
+        self.assertEqual(hours.resolve_date('SUN', sunday), sunday)
+
+    def test_signed_weekday_names(self):
+        today = dt.date(2026, 11, 18)  # Wednesday
+        for name in ('tue', 'Tuesday'):
+            with self.subTest(name=name):
+                self.assertEqual(hours.resolve_date('-' + name, today), dt.date(2026, 11, 17))
+                self.assertEqual(hours.resolve_date('+' + name, today), dt.date(2026, 11, 24))
+        self.assertEqual(hours.resolve_date('+wednesday', today), today)
+        with self.assertRaises(ValueError):
+            hours.resolve_date('-tuesdayx', today)
+
     def test_markdown_and_export(self):
         day = dt.date(2026, 11, 18)
         self.write(day, '# Wednesday\n\n- 1h Meeting with John\n- 15m Sending e-mails\n- 1h30m Build\n')

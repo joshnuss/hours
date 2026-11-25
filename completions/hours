@@ -1,0 +1,57 @@
+# Bash completion for hours.
+_hours_complete() {
+    local current=${COMP_WORDS[COMP_CWORD]}
+    local flag='' period='' offset='' weekdays=false
+    local i word name candidate
+    local -a candidates=()
+    COMPREPLY=()
+
+    if (( COMP_CWORD == 1 )); then
+        candidates=(stats export help -h --help -1 +1)
+        weekdays=true
+    else
+        case ${COMP_WORDS[1]} in
+            stats)  flag=--plain ;;
+            export) flag=--stdout ;;
+            *) return 0 ;;
+        esac
+
+        for (( i=2; i<COMP_CWORD; i++ )); do
+            word=${COMP_WORDS[i]}
+            if [[ $word == "$flag" ]]; then
+                flag=''
+            elif [[ ${COMP_WORDS[1]} == export && -z $period && -z $offset && ( $word == day || $word == week ) ]]; then
+                period=$word
+            else
+                offset=$word
+            fi
+        done
+
+        if [[ -z $offset ]]; then
+            if [[ ${COMP_WORDS[1]} == export && -z $period ]]; then
+                candidates+=(day week)
+            fi
+            candidates+=(-1 +1)
+            [[ $period == day ]] && weekdays=true
+        fi
+        [[ -n $flag ]] && candidates+=("$flag")
+    fi
+
+    if [[ $weekdays == true ]]; then
+        local sign=''
+        if [[ $current == [+-]* ]]; then
+            sign=${current:0:1}
+        fi
+        for name in monday tuesday wednesday thursday friday saturday sunday; do
+            candidates+=("$sign${name:0:3}" "$sign$name")
+        done
+    fi
+    for candidate in "${candidates[@]}"; do
+        if [[ $candidate == "$current"* ]]; then
+            COMPREPLY+=("$candidate")
+        fi
+    done
+    return 0
+}
+
+complete -F _hours_complete hours
