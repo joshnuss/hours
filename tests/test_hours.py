@@ -85,10 +85,10 @@ class HoursTests(unittest.TestCase):
             run.assert_called_once_with(['nvim', '-u', 'NONE', str(hours.day_path(day))])
         self.assertEqual(hours.day_path(day).read_text(), '- 1h Existing\n')
 
-    def test_neovim_clean_default_and_explicit_override(self):
+    def test_neovim_uses_user_config_by_default(self):
         with patch.dict(os.environ, {'EDITOR': 'nvim'}, clear=True):
-            self.assertEqual(hours.editor_command(), ['nvim', '--clean'])
-        with patch.dict(os.environ, {'HOURS_EDITOR': 'nvim'}, clear=True):
+            self.assertEqual(hours.editor_command(), ['nvim'])
+        with patch.dict(os.environ, clear=True), patch('hours.shutil.which', return_value='/usr/bin/nvim'):
             self.assertEqual(hours.editor_command(), ['nvim'])
 
     def test_terminal_clipboard_fallback(self):

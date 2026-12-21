@@ -74,6 +74,15 @@ def duration_label(minutes):
     return ' '.join(part for part in (f'{hours:g}h' if hours else '', f'{remaining:g}m' if remaining else '') if part) or '0m'
 
 
+def stats_duration_label(minutes):
+    whole_minutes = round(minutes)
+    if whole_minutes == 0:
+        return '0m'
+    hours, remaining = divmod(whole_minutes, 60)
+    prefix = f'{hours}h ' if hours else ''
+    return f'{prefix}{remaining:02d}m'
+
+
 def editor_command():
     explicit = os.environ.get('HOURS_EDITOR')
     if explicit:
@@ -85,12 +94,10 @@ def editor_command():
     if setting:
         command = shlex.split(setting)
         if command:
-            if Path(command[0]).name == 'nvim' and len(command) == 1:
-                command.append('--clean')
             return command
     for name in ('nvim', 'vim', 'vi', 'nano'):
         if shutil.which(name):
-            return [name, '--clean'] if name == 'nvim' else [name]
+            return [name]
     raise ValueError('No editor found. Install Neovim or set HOURS_EDITOR.')
 
 
@@ -164,10 +171,10 @@ def print_week(start):
         entries = read_entries(day)
         minutes = sum((e[0] for e in entries), Decimal(0))
         total += minutes
-        print(f'{day:%a %Y-%m-%d}  {duration_label(minutes)}')
+        print(f'{day:%a %Y-%m-%d}  {stats_duration_label(minutes)}')
         for amount, activity in entries:
-            print(f'  {duration_label(amount):>8}  {activity}')
-    print(f'Week total: {duration_label(total)}')
+            print(f'  {stats_duration_label(amount):>8}  {activity}')
+    print(f'Week total: {stats_duration_label(total)}')
 
 
 def weekly_ui(start):
@@ -197,17 +204,17 @@ def weekly_ui(start):
                     entries = read_entries(day)
                     minutes = sum((e[0] for e in entries), Decimal(0))
                     total += minutes
-                    label = f'{duration_label(minutes):>9}  {len(entries)} entries'
+                    label = f'{stats_duration_label(minutes):>9}  {len(entries)} entries'
                 except ValueError:
                     entries = []
                     label = 'INVALID ENTRY — press Enter to fix'
                 if i == selected:
                     current = entries
                 put(i + 2, f'{">" if i == selected else " "} {day:%a %m/%d}  {label}', curses.A_REVERSE if i == selected else 0)
-            put(10, f'Week total: {duration_label(total)}', curses.A_BOLD)
+            put(10, f'Week total: {stats_duration_label(total)}', curses.A_BOLD)
             height, _ = screen.getmaxyx()
             for i, (amount, activity) in enumerate(current[:max(0, height - 16)]):
-                put(12 + i, f'  {duration_label(amount):>8}  {activity}')
+                put(12 + i, f'  {stats_duration_label(amount):>8}  {activity}')
             put(height - 3, message)
             put(height - 2, 'j/k: day  h/l: week  Enter: edit  t: today  y: copy week  q: quit')
             screen.refresh()
@@ -264,7 +271,6 @@ Entries: - 1h Meeting with John
 
 Storage: ~/hours/YYYY/MM/DD.md (override with HOURS_DIR)
 Editor:  HOURS_EDITOR, VISUAL, EDITOR, then nvim/vim/vi/nano
-         Neovim starts clean by default; HOURS_EDITOR=nvim uses your config
 Stats:   j/k select day; h/l change week; Enter edit; y copy week; t today; q quit
 '''
 
