@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readdir, stat } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { startJournal } from './fixture.mjs';
+import { auth } from '@modelcontextprotocol/sdk/client/auth.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 test('passkey registration, session and device approval', { timeout: 30000 }, async (t) => {
   const origin = await startJournal(t);
@@ -96,6 +99,7 @@ test('passkey registration, session and device approval', { timeout: 30000 }, as
   assert.equal((await post('device/poll', { id, pollSecret })).status(), 404);
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   assert.equal((await fetch(`${api}/auth/devices`, { headers })).status, 401);
+  assert.equal((await fetch(`${origin}/mcp`, { headers })).status, 401);
   await exerciseJournal(t, api, headers);
   assert.equal((await post('revoke', { id })).status(), 200);
   assert.equal((await fetch(`${api}/days`, { headers })).status, 401);
@@ -127,13 +131,150 @@ test('passkey registration, session and device approval', { timeout: 30000 }, as
   const config = join(dir, 'hours');
   const [file] = await readdir(config);
   assert.equal((await stat(join(config, file))).mode & 0o777, 0o600);
+  const existing = {
+    '2020/02/29.md': '# Notes\r\n\r\n- 1h Café  \r\n',
+    '2023/12/31.md': '- 20m Review\n<!-- private formatting -->',
+  };
+  for (const [name, text] of Object.entries(existing)) {
+    const path = join(cli.env.HOURS_DIR, name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, text);
+  }
   for (const command of ['sync', 'logout']) {
     const [status] = await once(spawn('python3', ['hours.py', command], cli), 'exit');
     assert.equal(status, 0);
   }
   assert.deepEqual(await readdir(config), []);
   assert.deepEqual(await (await page.request.get(`${api}/auth/devices`)).json(), { devices: [] });
+  for (const [name, text] of Object.entries(existing)) {
+    assert.equal(await readFile(join(cli.env.HOURS_DIR, name), 'utf8'), text);
+    const date = name.slice(0, -3).replaceAll('/', '-');
+    assert.equal((await (await page.request.get(`${api}/days/${date}`)).json()).markdown, text);
+  }
+  await t.test('remote assistant reads imported days and saves with revision checks', async () => {
+    await exerciseMcp(origin, page, post, ceremony);
+  });
 });
+
+async function exerciseMcp(origin, page, post, ceremony) {
+  const serverUrl = new URL(`${origin}/mcp`);
+  const challenge = await page.request.get(serverUrl.href);
+  assert.equal(challenge.status(), 401);
+  const resourceMetadataUrl = new URL(
+    challenge.headers()['www-authenticate'].match(/resource_metadata="([^"]+)"/)[1],
+  );
+  const redirectUrl = 'https://assistant.example/callback';
+  process.env.HOURS_MCP_ORIGINS = 'https://assistant.example';
+  const browser = { origin: 'https://assistant.example' };
+  const preflight = await fetch(serverUrl, { method: 'OPTIONS', headers: browser });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), browser.origin);
+  assert.equal(
+    (await page.request.post(`${origin}/api/auth/logout`, { headers: browser, data: {} })).status(),
+    403,
+  );
+  let info, tokens, authorization, verifier;
+  const provider = {
+    redirectUrl,
+    clientMetadata: {
+      client_name: 'Assistant',
+      redirect_uris: [redirectUrl],
+      token_endpoint_auth_method: 'none',
+    },
+    clientInformation: () => info,
+    saveClientInformation: (value) => (info = value),
+    tokens: () => tokens,
+    saveTokens: (value) => (tokens = value),
+    codeVerifier: () => verifier,
+    saveCodeVerifier: (value) => (verifier = value),
+    state: () => 'return here',
+    redirectToAuthorization: (url) => (authorization = url),
+  };
+  assert.equal(await auth(provider, { serverUrl, resourceMetadataUrl }), 'REDIRECT');
+  const start = async () => {
+    const response = await fetch(authorization, { redirect: 'manual' });
+    assert.equal(response.status, 303, await response.text());
+    return new URL(response.headers.get('location'), origin).searchParams.get('request');
+  };
+  const invalid = new URL(authorization);
+  invalid.searchParams.set('redirect_uri', 'https://other.example/callback');
+  assert.equal((await fetch(invalid, { redirect: 'manual' })).status, 400);
+  const denied = await start();
+  const denial = await (await post('deny', { assistant: denied })).json();
+  assert.equal(new URL(denial.redirect).searchParams.get('error'), 'access_denied');
+  assert.equal((await post('login/options', { assistant: denied })).status(), 404);
+  const approve = async () => {
+    const assistant = await start();
+    const details = await (await fetch(`${origin}/api/auth/assistant?id=${assistant}`)).json();
+    assert.deepEqual(details, {
+      name: 'Assistant',
+      redirectUri: redirectUrl,
+      scope: 'hours:journal',
+    });
+    const response = await ceremony('login', { assistant });
+    const result = await (await post('login/verify', { response, assistant })).json();
+    const callback = new URL(result.redirect);
+    assert.equal(callback.searchParams.get('state'), 'return here');
+    return callback.searchParams.get('code');
+  };
+  const token = (params) =>
+    fetch(`${origin}/oauth/token`, {
+      method: 'POST',
+      body: new URLSearchParams({ client_id: info.client_id, resource: serverUrl.href, ...params }),
+    });
+  const redeem = (code, code_verifier) =>
+    token({ grant_type: 'authorization_code', redirect_uri: redirectUrl, code, code_verifier });
+  assert.equal((await redeem(await approve(), 'x'.repeat(43))).status, 400);
+  const authorizationCode = await approve();
+  assert.equal(
+    await auth(provider, { serverUrl, resourceMetadataUrl, authorizationCode }),
+    'AUTHORIZED',
+  );
+  assert.equal((await redeem(authorizationCode, verifier)).status, 400);
+  const headers = { Authorization: `Bearer ${tokens.access_token}` };
+  assert.equal((await fetch(`${origin}/api/days`, { headers })).status, 401);
+  assert.equal(
+    (await fetch(serverUrl, { headers: { ...headers, origin: 'https://other.example' } })).status,
+    403,
+  );
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(
+    new StreamableHTTPClientTransport(serverUrl, {
+      requestInit: { headers: { ...headers, ...browser } },
+    }),
+  );
+  const call = async (name, args) =>
+    (await client.callTool({ name, arguments: args })).structuredContent;
+  const date = '2020-02-29';
+  const day = await call('hours_day', { date });
+  assert.equal(day.markdown, '# Notes\r\n\r\n- 1h Café  \r\n');
+  assert.equal((await call('hours_range', { start: date, end: '2023-12-31' })).days.length, 2);
+  assert.match(
+    (await client.readResource({ uri: 'ui://hours/day.html' })).contents[0].text,
+    /Save day/,
+  );
+  const saved = await call('hours_save', { ...day, markdown: '- 10m Meet' });
+  assert.deepEqual(await call('hours_save', day), { ...saved, conflict: true });
+  assert.deepEqual(await (await page.request.get(`${origin}/api/days/${date}`)).json(), saved);
+  await client.close();
+  const refresh = (refresh_token) => token({ grant_type: 'refresh_token', refresh_token });
+  const rotated = await (await refresh(tokens.refresh_token)).json();
+  assert.ok(rotated.access_token);
+  assert.equal((await fetch(serverUrl, { headers })).status, 401);
+  const list = async () =>
+    (await (await page.request.get(`${origin}/api/auth/assistants`)).json()).assistants;
+  assert.equal((await list()).length, 1);
+  assert.equal((await refresh(tokens.refresh_token)).status, 400);
+  assert.equal((await refresh(rotated.refresh_token)).status, 400);
+  const next = await (await redeem(await approve(), verifier)).json();
+  const [grant] = await list();
+  assert.equal((await post('disconnect', { id: grant.id })).status(), 200);
+  assert.equal((await refresh(next.refresh_token)).status, 400);
+  assert.equal(
+    (await fetch(serverUrl, { headers: { Authorization: `Bearer ${next.access_token}` } })).status,
+    401,
+  );
+}
 
 async function exerciseJournal(t, api, headers) {
   const date = '2028-02-29';
@@ -182,7 +323,10 @@ async function exerciseJournal(t, api, headers) {
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
   const winner = await results.find((r) => r.ok).json();
   assert.deepEqual(await results.find((r) => !r.ok).json(), winner);
-  assert.equal((await put({ markdown: 'later', revision: 0 }, `${api}/days/2028-03-01`)).status, 200);
+  assert.equal(
+    (await put({ markdown: 'later', revision: 0 }, `${api}/days/2028-03-01`)).status,
+    200,
+  );
   const range = await fetch(`${api}/days?from=${date}&to=${date}`, { headers });
   assert.deepEqual(await range.json(), { days: [winner] });
 }

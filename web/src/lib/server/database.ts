@@ -23,6 +23,16 @@ export function db() {
     CREATE TABLE IF NOT EXISTS devices (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, createdAt INTEGER NOT NULL, digest TEXT UNIQUE NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS clients (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, callbacks TEXT NOT NULL, registered INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS assistants (
+      id TEXT PRIMARY KEY, client TEXT NOT NULL, name TEXT NOT NULL, redirectUri TEXT NOT NULL,
+      createdAt INTEGER NOT NULL, resource TEXT NOT NULL, access TEXT UNIQUE NOT NULL,
+      expires INTEGER NOT NULL, refresh TEXT UNIQUE NOT NULL, deadline INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS used_refresh (digest TEXT PRIMARY KEY, assistant TEXT NOT NULL
+      REFERENCES assistants(id) ON DELETE CASCADE);
   `);
   database = connection;
   return database;

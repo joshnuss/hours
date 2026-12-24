@@ -5,5 +5,6 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
 	ssr: { noExternal: ['@fontsource-variable/geist'] },
-	plugins: [tailwindcss(), sveltekit({ adapter: adapter() })]
+	// hooks.server.ts checks origins per route: OAuth token POSTs are cross-site forms.
+	plugins: [tailwindcss(), sveltekit({ adapter: adapter(), csrf: { trustedOrigins: ['*'] } })]
 });
