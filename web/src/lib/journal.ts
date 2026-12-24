@@ -52,11 +52,19 @@ export function minutes(value: string) {
   return Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? 0);
 }
 
-export function time(value: number, compact = false) {
+function timeParts(value: number) {
   // Match Python's tie-to-even rounding for fractional minutes.
   const rounded = value % 2 === 0.5 ? Math.floor(value) : Math.round(value);
-  const hours = Math.floor(rounded / 60),
-    rest = rounded % 60;
+  return { hours: Math.floor(rounded / 60), rest: rounded % 60 };
+}
+
+export function chatTime(value: number) {
+  const { hours, rest } = timeParts(value);
+  return hours ? `${hours}h ${String(rest).padStart(2, '0')}m` : `${rest}m`;
+}
+
+export function time(value: number, compact = false) {
+  const { hours, rest } = timeParts(value);
   if (compact) return `${hours}:${String(rest).padStart(2, '0')}`;
   return [hours && `${hours}h`, rest && `${rest}m`].filter(Boolean).join(' ') || '0m';
 }

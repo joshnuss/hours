@@ -74,8 +74,7 @@ Once connected, ask your assistant:
 - “Make a timesheet for last week with one row per day and a weekly total.”
 - “Group this month’s hours by client. List activities without a clear client separately.”
 
-If your assistant supports MCP Apps, try “Open today’s journal in the Hours editor.”
-The embedded Day, Week and Month views follow the assistant’s theme. Hours doesn’t request a browser window for the dashboard. If the assistant shows an “Open in browser” menu item, only the assistant can hide it. Sign-in still uses your browser.
+If your assistant supports MCP Apps, each message shows a snapshot in the assistant’s theme. A single day lists activities and times. Longer ranges show daily totals and a range total. Ask by voice or chat to change dates or edit entries. Writes show a short confirmation. Sign-in still uses your browser.
 
 ### Activity tools
 

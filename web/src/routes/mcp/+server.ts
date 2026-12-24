@@ -1,9 +1,10 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
+import { chatTime as time } from '#lib/journal.js';
 import { assistantAuthorized, scope } from '#lib/server/oauth.js';
 import { activities, applyChange, date, daySchema, inputs, range } from '#lib/server/activities.js';
-import editor from '../../../day.html?raw';
+import view from '../../../day.html?raw';
 import type { RequestHandler } from './$types';
 
 const outputSchema = daySchema.extend({
@@ -12,6 +13,7 @@ const outputSchema = daySchema.extend({
     .describe('If true, nothing changed. Review the returned day before retrying.'),
 });
 const uri = 'ui://hours/day.html';
+const _meta = { ui: { resourceUri: uri } };
 const mimeType = 'text/html;profile=mcp-app';
 
 const methods = new Set([
@@ -31,6 +33,36 @@ function reply(structuredContent: Record<string, unknown>) {
     structuredContent,
     content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }],
   };
+}
+
+function write(change: Parameters<typeof applyChange>[0]) {
+  const { result, index, previous } = applyChange(change);
+  if (result.conflict || index === undefined) return reply(result);
+  const entry = result.entries[index];
+  let summary: string;
+  switch (change.op) {
+    case 'add':
+      summary = `Added ${entry.activity} · ${time(entry.minutes)}`;
+      break;
+    case 'remove':
+      summary = `Removed ${previous.activity} · ${time(previous.minutes)}`;
+      break;
+    case 'move':
+      summary = `Moved ${previous.activity} · #${index + 1} → #${change.to + 1}`;
+      break;
+    case 'edit': {
+      const name =
+        previous.activity === entry.activity
+          ? entry.activity
+          : `${previous.activity} → ${entry.activity}`;
+      const duration =
+        previous.minutes === entry.minutes
+          ? time(entry.minutes)
+          : `${time(previous.minutes)} → ${time(entry.minutes)}`;
+      summary = `Edited ${name} · ${duration}`;
+    }
+  }
+  return { ...reply(result), _meta: { summary } };
 }
 
 export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } }) => {
@@ -66,9 +98,9 @@ export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } })
   }
 
   const server = new McpServer({ name: 'Hours', version: '1.0.0' });
-  server.registerResource('Day editor', uri, { mimeType }, () =>
+  server.registerResource('Hours result', uri, { mimeType }, () =>
     logged('journal', () => ({
-      contents: [{ uri, mimeType, text: editor }],
+      contents: [{ uri, mimeType, text: view }],
     })),
   );
   server.registerTool(
@@ -78,7 +110,7 @@ export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } })
       inputSchema: { date },
       outputSchema: daySchema,
       annotations: { readOnlyHint: true },
-      _meta: { ui: { resourceUri: uri } },
+      _meta,
     },
     ({ date }) => logged('hours_day', () => reply(activities(date))),
   );
@@ -89,11 +121,13 @@ export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } })
       inputSchema: { start: date, end: date },
       outputSchema: { days: z.array(daySchema) },
       annotations: { readOnlyHint: true },
+      _meta,
     },
     ({ start, end }) =>
       logged('hours_range', () => {
         if (start > end) throw new Error('Start must precede or equal end');
-        return reply(range(start, end));
+        // Existing days alone cannot distinguish an empty day from a sparse week.
+        return { ...reply(range(start, end)), _meta: { start, end } };
       }),
   );
   server.registerTool(
@@ -102,9 +136,10 @@ export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } })
       description: 'Append one activity. Use a duration like 45m or 1h30m.',
       inputSchema: inputs.add,
       outputSchema,
+      _meta,
       annotations: { destructiveHint: false },
     },
-    (args) => logged('hours_add', () => reply(applyChange({ op: 'add', ...args }))),
+    (args) => logged('hours_add', () => write({ op: 'add', ...args })),
   );
   server.registerTool(
     'hours_edit',
@@ -112,8 +147,9 @@ export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } })
       description: 'Change activity, duration or both for one ID. Omitted fields stay unchanged.',
       inputSchema: inputs.edit,
       outputSchema,
+      _meta,
     },
-    (args) => logged('hours_edit', () => reply(applyChange({ op: 'edit', ...args }))),
+    (args) => logged('hours_edit', () => write({ op: 'edit', ...args })),
   );
   server.registerTool(
     'hours_move',
@@ -121,8 +157,9 @@ export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } })
       description: 'Move one activity to a zero-based position in this day.',
       inputSchema: inputs.move,
       outputSchema,
+      _meta,
     },
-    (args) => logged('hours_move', () => reply(applyChange({ op: 'move', ...args }))),
+    (args) => logged('hours_move', () => write({ op: 'move', ...args })),
   );
   server.registerTool(
     'hours_remove',
@@ -130,9 +167,10 @@ export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } })
       description: 'Remove exactly one activity by ID.',
       inputSchema: inputs.remove,
       outputSchema,
+      _meta,
       annotations: { destructiveHint: true },
     },
-    (args) => logged('hours_remove', () => reply(applyChange({ op: 'remove', ...args }))),
+    (args) => logged('hours_remove', () => write({ op: 'remove', ...args })),
   );
   // SDK validation can reject a call before its handler runs, even with HTTP 200.
   class Transport extends WebStandardStreamableHTTPServerTransport {

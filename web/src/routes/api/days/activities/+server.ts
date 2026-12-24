@@ -17,7 +17,7 @@ export const PUT: RequestHandler = async ({ request }) => {
   const parsed = mutation.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return json({ error: parsed.error.issues[0].message }, { status: 400 });
   try {
-    const result = applyChange(parsed.data);
+    const { result } = applyChange(parsed.data);
     return json(result, { status: result.conflict ? 409 : 200 });
   } catch (error) {
     if (!(error instanceof InvalidChange)) throw error;

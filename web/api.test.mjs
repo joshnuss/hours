@@ -262,16 +262,22 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
   ]);
   for (const tool of tools) {
     assert.ok(tool.outputSchema.properties);
+    assert.equal(tool._meta.ui.resourceUri, 'ui://hours/day.html');
     assert.doesNotMatch(JSON.stringify(tool), /markdown/i);
   }
   const remove = tools.find((t) => t.name === 'hours_remove');
   assert.deepEqual(remove.inputSchema.required.sort(), ['date', 'id', 'revision']);
   assert.equal(remove.annotations.destructiveHint, true);
-  const call = async (name, args) => {
+  const call = async (name, args, summary) => {
     const result = await client.callTool({ name, arguments: args });
     assert.ok(!result.isError, JSON.stringify(result.content));
     assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
     assert.doesNotMatch(JSON.stringify(result), /markdown|# Notes/i);
+    assert.equal(result._meta?.summary, summary);
+    if (summary) {
+      await show(result);
+      await app.getByText(summary, { exact: true }).waitFor();
+    }
     return result.structuredContent;
   };
   const date = '2020-02-29';
@@ -287,30 +293,20 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
   host.setDefaultTimeout(4000);
   await host.goto(`${origin}/api/auth/status`);
   await host.setContent('<body></body>');
-  const calls = [];
-  await host.exposeFunction('tool', (params) => {
-    calls.push(params);
-    return client.callTool(params);
-  });
   await host.evaluate(
     ({ html, day }) => {
       const frame = document.createElement('iframe');
       frame.sandbox = 'allow-scripts';
-      frame.width = '600';
-      frame.height = '900';
-      addEventListener('message', async ({ source, data: { id, method, params } }) => {
+      frame.width = '320';
+      window.calls = [];
+      addEventListener('message', ({ source, data: { id, method, params } }) => {
         if (source !== frame.contentWindow) return;
         const send = (message) => source.postMessage({ jsonrpc: '2.0', ...message }, '*');
         if (method === 'ui/initialize') send({ id, result: { hostContext: { theme: 'dark' } } });
         if (method === 'ui/notifications/initialized')
           send({ method: 'ui/notifications/tool-result', params: { structuredContent: day } });
-        if (method === 'tools/call') {
-          try {
-            send({ id, result: await window.tool(params) });
-          } catch (error) {
-            send({ id, error: { message: error.message } });
-          }
-        }
+        if (method === 'tools/call') window.calls.push(params);
+        if (method === 'ui/notifications/size-changed') frame.height = params.height;
       });
       frame.srcdoc = html;
       document.body.append(frame);
@@ -318,49 +314,84 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
     { html, day },
   );
   const app = host.frameLocator('iframe');
-  await app.getByText('Live', { exact: true }).waitFor();
-  const background = () => app.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor);
+  const show = (params) =>
+    host.evaluate((params) => {
+      document
+        .querySelector('iframe')
+        .contentWindow.postMessage(
+          { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params },
+          '*',
+        );
+    }, params);
+  await app.getByText('Café').waitFor();
+  const snapshot = await app.locator('table').innerText();
+  assert.equal(await app.locator('tfoot td').innerText(), '1h 00m');
+  assert.equal(await app.locator('button, input, a, form, nav').count(), 0);
+  const background = () =>
+    app.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor);
   const dark = await background();
   assert.equal(await app.locator('html').getAttribute('data-theme'), 'dark');
-  assert.equal(await app.locator('a, [aria-label="Settings"]').count(), 0);
-  assert.equal(await app.locator('#duration').getAttribute('placeholder'), 'Hours');
-  for (const name of ['Week', 'Month', 'Day']) {
-    await app.getByRole('button', { name, exact: true }).click();
-    await app.locator(`button[value="${name.toLowerCase()}"][aria-pressed=true]`).waitFor();
-    assert.equal(await app.locator('#total').innerText(), '1h');
-  }
-  const added = await call('hours_add', {
-    date,
-    revision: day.revision,
-    activity: 'Walk',
-    duration: '15m',
-  });
-  await app.getByText('Walk', { exact: true }).waitFor();
-  await app.getByRole('button', { name: 'Edit Café' }).click();
-  await app.locator('#activity').fill('Design');
-  await host.evaluate(() => {
-    document.querySelector('iframe').contentWindow.postMessage(
-      { jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'light' } },
-      '*',
+  const range = async (start, end) =>
+    show(
+      await client.callTool({
+        name: 'hours_range',
+        arguments: { start, end },
+      }),
     );
+  await range('2020-02-28', '2020-02-28');
+  await app.getByText('No activities logged.').waitFor();
+  assert.equal(await app.locator('caption').innerText(), 'Feb 28, 2020');
+  assert.equal(await app.locator('tfoot td').innerText(), '0m');
+  await range(date, date);
+  await app.getByText('Café').waitFor();
+  assert.equal(await app.locator('table').innerText(), snapshot);
+  await range('2020-02-28', '2020-03-01');
+  await app.getByText('Date', { exact: true }).waitFor();
+  assert.match(await app.locator('caption').innerText(), /Feb 28.*Mar 1, 2020/);
+  assert.equal(await app.locator('tbody tr').count(), 1);
+  assert.doesNotMatch(await app.locator('table').innerText(), /Café/);
+  const added = await call(
+    'hours_add',
+    {
+      date,
+      revision: day.revision,
+      activity: 'Walk',
+      duration: '15m',
+    },
+    'Added Walk · 15m',
+  );
+  assert.equal(await app.locator('strong').innerText(), '1h 15m total');
+  assert.equal(await app.locator('table').count(), 0);
+  await host.evaluate(() => {
+    document
+      .querySelector('iframe')
+      .contentWindow.postMessage(
+        {
+          jsonrpc: '2.0',
+          method: 'ui/notifications/host-context-changed',
+          params: { theme: 'light' },
+        },
+        '*',
+      );
   });
   await app.locator('html[data-theme=light]').waitFor();
   assert.notEqual(await background(), dark);
-  assert.equal(await app.locator('#activity').inputValue(), 'Design');
-  await app.locator('#save').click();
-  await app.getByText('Design', { exact: true }).waitFor();
-  assert.deepEqual(calls.find((c) => c.name === 'hours_edit').arguments, {
-    date,
-    revision: added.revision,
-    id: added.entries[0].id,
-    activity: 'Design',
-    duration: '1h',
-  });
-  const edited = await call('hours_day', { date });
+  const edited = await call(
+    'hours_edit',
+    {
+      date,
+      revision: added.revision,
+      id: added.entries[0].id,
+      activity: 'Design',
+      duration: '1h',
+    },
+    'Edited Café → Design · 1h 00m',
+  );
   const desktop = async () => (await page.request.get(`${origin}/api/days/${date}`)).json();
   assert.equal((await desktop()).markdown, '# Notes\r\n\r\n- 1h Design  \r\n- 15m Walk\r\n');
   const target = { date, revision: edited.revision, id: edited.entries[0].id };
-  const moved = await call('hours_move', { ...target, to: 1 });
+  const moved = await call('hours_move', { ...target, to: 1 }, 'Moved Design · #1 → #2');
+  assert.equal(await app.locator('strong').innerText(), '1h 15m total');
   assert.deepEqual(
     moved.entries.map((e) => e.activity),
     ['Walk', 'Design'],
@@ -388,40 +419,43 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
     });
     assert.equal(result.isError, true);
   }
-  const shortened = await call('hours_edit', { ...current, duration: '30m' });
+  const shortened = await call(
+    'hours_edit',
+    { ...current, duration: '30m' },
+    'Edited Design · 1h 00m → 30m',
+  );
+  assert.equal(await app.locator('strong').innerText(), '45m total');
   assert.equal(shortened.total, 45);
   assert.equal((await desktop()).markdown, '# Notes\r\n\r\n- 15m Walk\r\n- 30m Design  \r\n');
-  const removed = await call('hours_remove', {
-    date,
-    revision: shortened.revision,
-    id: shortened.entries[0].id,
-  });
+  const removed = await call(
+    'hours_remove',
+    {
+      date,
+      revision: shortened.revision,
+      id: shortened.entries[0].id,
+    },
+    'Removed Walk · 15m',
+  );
+  assert.equal(await app.locator('strong').innerText(), '30m total');
   assert.equal(removed.conflict, false);
-  await app.getByText('Walk', { exact: true }).waitFor({ state: 'hidden' });
-  await app.getByRole('button', { name: 'Edit Design' }).click();
-  await app.locator('#activity').fill('My draft');
   const update = (revision, markdown) =>
     page.request.put(`${origin}/api/days/${date}`, {
       headers: { origin },
       data: { revision, markdown },
     });
   const saved = await (await update(removed.revision, '- 10m Meet')).json();
-  await app.getByText('Meet', { exact: true }).waitFor();
-  assert.equal(await app.locator('#activity').inputValue(), 'My draft');
-  assert.ok(await app.locator('#save').isDisabled());
-  assert.equal(await app.locator('#week-total').innerText(), '10m');
   const latest = await call('hours_day', { date });
   assert.equal(latest.entries[0].activity, 'Meet');
-  assert.deepEqual(await call('hours_edit', { ...target, activity: 'Stale' }), {
-    ...latest,
-    conflict: true,
-  });
+  const stale = await call('hours_edit', { ...target, activity: 'Stale' });
+  assert.deepEqual(stale, { ...latest, conflict: true });
+  await show({ structuredContent: stale });
+  await app.getByText(/Nothing saved/).waitFor();
   assert.deepEqual(await (await page.request.get(`${origin}/api/days/${date}`)).json(), saved);
   const refresh = (refresh_token) => token({ grant_type: 'refresh_token', refresh_token });
   const rotated = await (await refresh(tokens.refresh_token)).json();
   assert.ok(rotated.access_token);
   await update(saved.revision, '- 30m Private');
-  await app.locator('main').waitFor({ state: 'hidden' });
+  assert.deepEqual(await host.evaluate(() => window.calls), []);
   assert.doesNotMatch(await app.locator('body').innerText(), /Private/);
   await host.close();
   await client.close();

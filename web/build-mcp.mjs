@@ -3,7 +3,7 @@ import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 
-// Embed scripts and styles so the assistant can render the dashboard offline.
+// Embed scripts and styles so the assistant can render results offline.
 const [{ output }] = await build({
   configFile: false,
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
