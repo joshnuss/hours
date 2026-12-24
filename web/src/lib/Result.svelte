@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ArrowUpDown, CalendarDays, CalendarRange, Check, Pencil, Plus, X } from '@lucide/svelte';
   import { chatTime as time, type Change, type RecordDay } from './journal';
 
   type Result = (RecordDay & { conflict?: boolean }) | { days: RecordDay[] };
@@ -12,7 +13,13 @@
     to?: number;
   };
   type Metadata = { start?: string; end?: string; modification?: Modification };
-  const labels = { add: 'Added', edit: 'Edited', move: 'Moved', remove: 'Removed' };
+  const titles = {
+    add: { icon: Plus, label: 'Added' },
+    edit: { icon: Pencil, label: 'Edited' },
+    move: { icon: ArrowUpDown, label: 'Moved' },
+    remove: { icon: X, label: 'Removed' },
+    saved: { icon: Check, label: 'Saved' },
+  };
   let result = $state.raw<Result | null>();
   let meta = $state.raw<Metadata>();
 
@@ -35,6 +42,8 @@
   const start = $derived(meta?.start ?? days[0]?.date);
   const end = $derived(meta?.end ?? days.at(-1)?.date);
   const single = $derived(start && start === end);
+  const title = $derived(titles[change?.op ?? 'saved']);
+  const Calendar = $derived(single ? CalendarDays : CalendarRange);
   const total = $derived(
     days.some((day) => day.invalid)
       ? 'Check times'
@@ -51,8 +60,10 @@
     {#if result.conflict}
       <p role="alert">{weekday.format(date(result.date))} changed. Nothing saved.</p>
     {:else}
-      <div class="flex flex-wrap items-baseline justify-between gap-x-2">
-        <strong>{change ? labels[change.op] : 'Saved'}</strong>
+      <div class="flex flex-wrap items-center justify-between gap-x-2">
+        <strong class="flex items-center gap-1.5">
+          <title.icon class="size-4" aria-hidden="true" />{title.label}
+        </strong>
         <span class="text-xs text-muted-foreground">{weekday.format(date(result.date))}</span>
       </div>
       <table class="w-full text-left">
@@ -93,11 +104,14 @@
   {:else}
     <table class="w-full text-left">
       <caption class="pb-2 text-left text-base font-semibold tracking-tight">
-        {single
-          ? weekday.format(date(start))
-          : start && end
-            ? format.formatRange(date(start), date(end))
-            : 'Hours'}
+        <span class="flex items-center gap-1.5">
+          <Calendar class="size-4 shrink-0" aria-hidden="true" />
+          {single
+            ? weekday.format(date(start))
+            : start && end
+              ? format.formatRange(date(start), date(end))
+              : 'Hours'}
+        </span>
       </caption>
       <thead class="text-xs text-muted-foreground">
         <tr><th>{single ? 'Activity' : 'Date'}</th><th>Time</th></tr>
