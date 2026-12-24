@@ -1,29 +1,9 @@
-import { mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { db } from './database.js';
 
 export function validDate(date: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000')) return false;
   const parsed = new Date(date);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(date);
-}
-
-let database: DatabaseSync;
-
-function db() {
-  if (database) return database;
-  const path = process.env.HOURS_DB || join(homedir(), '.local/share/hours/journal.sqlite3');
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const connection = new DatabaseSync(path);
-  connection.exec(`
-    CREATE TABLE IF NOT EXISTS edits (
-      revision INTEGER PRIMARY KEY, date TEXT NOT NULL, markdown TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS by_date ON edits(date);
-  `);
-  database = connection;
-  return database;
 }
 
 export function readDay(date: string) {

@@ -1,16 +1,18 @@
 import { onChange } from '#lib/server/journal.js';
+import { authorized } from '#lib/server/auth.js';
+import type { RequestHandler } from './$types';
 
 export function HEAD() {
   return new Response(null, { headers: { 'content-type': 'text/event-stream' } });
 }
 
-export function GET() {
+export const GET: RequestHandler = (event) => {
   let stop: () => void;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       const send = (message: string) => {
         // Slow clients reconnect and refresh instead of buffering unbounded events.
-        if (!controller.desiredSize) {
+        if (!controller.desiredSize || !authorized(event)) {
           stop();
           controller.close();
           return;
@@ -34,4 +36,4 @@ export function GET() {
   return new Response(stream, {
     headers: { 'content-type': 'text/event-stream', 'x-accel-buffering': 'no' },
   });
-}
+};
