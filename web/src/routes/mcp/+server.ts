@@ -14,21 +14,17 @@ const outputSchema = daySchema.extend({
 const uri = 'ui://hours/day.html';
 const mimeType = 'text/html;profile=mcp-app';
 
-async function logged<T extends ReturnType<typeof reply> | { contents: unknown[] }>(
-  name: string,
-  run: () => T | Promise<T>,
-) {
-  const started = performance.now();
-  let outcome = 'error';
-  try {
-    const result = await run();
-    const data = 'structuredContent' in result ? result.structuredContent : undefined;
-    outcome = data?.conflict ? 'conflict' : 'ok';
-    return result;
-  } finally {
-    console.error(`[mcp http] ${name} ${outcome} ${Math.round(performance.now() - started)}ms`);
-  }
-}
+const methods = new Set([
+  'initialize',
+  'notifications/initialized',
+  'ping',
+  'tools/list',
+  'tools/call',
+  'resources/list',
+  'resources/read',
+  'resources/templates/list',
+  'prompts/list',
+]);
 
 function reply(structuredContent: Record<string, unknown>) {
   return {
@@ -37,7 +33,7 @@ function reply(structuredContent: Record<string, unknown>) {
   };
 }
 
-export const POST: RequestHandler = async ({ request, url }) => {
+export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } }) => {
   if (!assistantAuthorized(request, `${url.origin}/mcp`))
     // Some MCP hosts forward only the response body in the frame's error message.
     return Response.json(
@@ -51,6 +47,24 @@ export const POST: RequestHandler = async ({ request, url }) => {
     );
   if (request.method !== 'POST')
     return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+
+  function logged<T extends ReturnType<typeof reply> | { contents: unknown[] }>(
+    name: string,
+    run: () => T,
+  ) {
+    const started = performance.now();
+    mcpLog(`${name} start`);
+    let outcome = 'error';
+    try {
+      const result = run();
+      outcome =
+        'structuredContent' in result && result.structuredContent.conflict ? 'conflict' : 'ok';
+      return result;
+    } finally {
+      mcpLog(`${name} ${outcome} ${Math.round(performance.now() - started)}ms`);
+    }
+  }
+
   const server = new McpServer({ name: 'Hours', version: '1.0.0' });
   server.registerResource('Day editor', uri, { mimeType }, () =>
     logged('journal', () => ({
@@ -120,10 +134,23 @@ export const POST: RequestHandler = async ({ request, url }) => {
     },
     (args) => logged('hours_remove', () => reply(applyChange({ op: 'remove', ...args }))),
   );
-  const transport = new WebStandardStreamableHTTPServerTransport({
+  // SDK validation can reject a call before its handler runs, even with HTTP 200.
+  class Transport extends WebStandardStreamableHTTPServerTransport {
+    override send(...args: Parameters<WebStandardStreamableHTTPServerTransport['send']>) {
+      const [message] = args;
+      if ('error' in message) mcpLog(`RPC error ${message.error.code}`);
+      if ('result' in message && message.result.isError) mcpLog('tool error');
+      return super.send(...args);
+    }
+  }
+  const transport = new Transport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
   });
+  transport.onmessage = (message) => {
+    if ('method' in message)
+      mcpLog(methods.has(message.method) ? message.method : 'unknown method');
+  };
   await server.connect(transport);
   return transport.handleRequest(request);
 };
