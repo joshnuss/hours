@@ -1,51 +1,35 @@
-A TUI for tracking hours in Markdown format.
+# Hours
 
-## Usage
-
-```sh
-hours                 # edit today
-hours -1              # edit yesterday
-hours tue             # Tuesday of this Monday–Sunday week (also tuesday)
-hours -tuesday        # Tuesday on or before today (also -tue)
-hours +tuesday        # Tuesday on or after today (also +tue)
-hours stats           # this week (Monday–Sunday)
-hours stats -1        # last week
-hours export          # copy this week for Google Sheets
-hours export day      # copy today for Google Sheets
-hours export week -1  # copy last week
-```
-
-Hours are written as Markdown lists to `~/hours/YYYY/MM/DD.md`
-
-```markdown
-- 1h Meeting with John
-- 15m Sending e-mails
-- 1h30m Project work
-```
-
-## Setup
-
-Clone the repo:
+Track time in Markdown on your desktop and sync it with your phone.
 
 ```sh
 git clone https://github.com/joshnuss/hours.git ~/hours
 cd ~/hours
 ```
 
-Add this line to `~/.bashrc` or `~/.zshrc`, then open a new terminal:
+## CLI
+
+With Python 3.9+, add `export PATH="$HOME/hours:$PATH"` to `~/.bashrc` or `~/.zshrc` and open a new terminal.
 
 ```sh
-export PATH="$HOME/hours:$PATH"
-
-# add command completions
-source "$HOME/hours/completions/hours"
+hours          # edit today
+hours -1       # edit yesterday
+hours tue      # edit Tuesday
+hours stats    # browse this week
+hours export   # copy this week for Google Sheets
+hours --help   # all commands
 ```
 
-## Web app
+Each day lives in `~/hours/YYYY/MM/DD.md`:
 
-Using Hours on your phone too? [Set up HTTPS](web/README.md#hosting) first. Passkeys are tied to the hostname.
+```markdown
+- 1h Design review
+- 15m Email
+```
 
-To run locally with Node.js 24+, start in the repo root:
+## Web
+
+For phone access, set up HTTPS and set `ORIGIN` to your permanent URL **before creating a passkey**. For local use, run from the repo root with Node.js 24+:
 
 ```sh
 npm --prefix web ci && npm --prefix web run build
@@ -54,8 +38,22 @@ echo "$code"
 HOURS_SETUP_CODE="$code" npm --prefix web start
 ```
 
-Open [localhost:8765](http://localhost:8765), paste the one-time code from your terminal and create a passkey. **Keep the passkey, discard the code.**
+Open [localhost:8765](http://localhost:8765) or your HTTPS URL. Paste the code and create a passkey. **Keep the passkey, discard the code.** Next time, just run `npm --prefix web start`.
 
-Next time, run `npm --prefix web start` and sign in with your passkey.
+## Sync
 
-[Sync desktop Markdown](web/README.md#desktop-sync) · [Connect an assistant (MCP)](web/README.md#mcp) · [API](web/README.md#development-and-api)
+```sh
+export HOURS_URL=http://localhost:8765  # or your HTTPS URL
+hours login    # match the browser code to your terminal, then approve
+hours sync     # upload local Markdown and download missing days
+```
+
+The first sync includes **all dated files** in `~/hours`. Sync before and after editing. For conflicts, compare both copies, edit your local file, then run `hours sync --resolve YYYY-MM-DD`.
+
+## MCP
+
+Copy **Settings → MCP server URL** into your assistant as a Streamable HTTP connection. Check the callback URL before approving full journal access with your passkey. Revoke access in Settings.
+
+For direct browser connections, add the assistant’s trusted origin to `HOURS_MCP_ORIGINS` on the server.
+
+For local stdio, run `pip install '.[mcp]'` in a Python 3.10+ virtual environment. After `hours login`, start `hours mcp` with the same `HOURS_URL`.
