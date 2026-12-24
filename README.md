@@ -54,6 +54,8 @@ echo "$code"
 HOURS_SETUP_CODE="$code" npm --prefix web start
 ```
 
-Open [localhost:8765](http://localhost:8765), paste the code and create a passkey. Next time, just run `npm --prefix web start`.
+Open [localhost:8765](http://localhost:8765), paste the one-time code from your terminal and create a passkey. **Keep the passkey, discard the code.**
+
+Next time, run `npm --prefix web start` and sign in with your passkey.
 
 [Sync desktop Markdown](web/README.md#desktop-sync) · [Connect an assistant (MCP)](web/README.md#mcp) · [API](web/README.md#development-and-api)
