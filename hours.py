@@ -262,6 +262,8 @@ Usage:
   hours +tuesday            Edit Tuesday on or after today (also +tue)
   hours stats [-1]          Browse this week or a relative week (Monday–Sunday)
   hours stats [-1] --plain  Print a weekly report
+  hours login               Approve this device with a passkey in the browser
+  hours logout              Revoke this device's access to HOURS_URL
   hours sync                Exchange Markdown with HOURS_URL
   hours sync --resolve DATE Publish a reviewed conflict (YYYY-MM-DD)
   hours mcp                 Start the optional MCP server on stdio
@@ -284,7 +286,13 @@ def main(argv=None):
         print(HELP)
         return 0
     try:
-        if args == ['mcp']:
+        if args == ['login']:
+            from hours_shared import login
+            login()
+        elif args == ['logout']:
+            from hours_shared import logout
+            logout()
+        elif args == ['mcp']:
             from hours_shared.app import run
             run()
         elif args and args[0] == 'sync':

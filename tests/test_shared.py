@@ -1,16 +1,20 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import secrets
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.request import urlopen
 
 import hours
-from hours_shared import Client, Conflict, sync
+from hours_shared import Client, Conflict, credential_path, sync
 
 
 class JournalTests(unittest.TestCase):
@@ -23,7 +27,7 @@ class JournalTests(unittest.TestCase):
         self.date = '2026-12-23'
         server = subprocess.Popen(
             ['node', str(Path(hours.__file__).parent / 'web/build/index.js')],
-            env=dict(os.environ, HOURS_TOKEN='test', HOURS_DB=str(root / 'db'),
+            env=dict(os.environ, ORIGIN='http://localhost', HOURS_DB=str(root / 'db'),
                      HOST='127.0.0.1', PORT='0', BODY_SIZE_LIMIT='4M'),
             stdout=subprocess.PIPE, text=True)
         self.addCleanup(server.stdout.close)
@@ -31,10 +35,21 @@ class JournalTests(unittest.TestCase):
         self.addCleanup(server.terminate)
         message = server.stdout.readline().strip()
         self.assertTrue(message.startswith('Listening on http://127.0.0.1:'), message)
-        env = patch.dict(os.environ, HOURS_URL=message.removeprefix('Listening on '),
-                         HOURS_TOKEN='test', HOURS_DIR=str(self.a))
+        url = message.removeprefix('Listening on ').replace('127.0.0.1', 'localhost')
+        env = patch.dict(os.environ, HOURS_URL=url, XDG_CONFIG_HOME=str(root), HOURS_DIR=str(self.a))
         env.start()
         self.addCleanup(env.stop)
+        with urlopen(url + '/api/auth/status', timeout=5) as response:
+            self.assertEqual(response.status, 200)
+        secret = secrets.token_urlsafe(32)
+        path = credential_path(url)
+        path.parent.mkdir()
+        path.write_text(secret)
+        db = sqlite3.connect(root / 'db')
+        self.addCleanup(db.close)
+        with db:
+            db.execute('INSERT INTO devices VALUES (?, ?, ?, ?)',
+                       ('test', 'Desktop', 0, hashlib.sha256(secret.encode()).hexdigest()))
         self.client = Client()
 
     @unittest.skipUnless(importlib.util.find_spec('mcp'), 'requires the MCP extra')
@@ -44,7 +59,7 @@ class JournalTests(unittest.TestCase):
 
         async def exercise():
             params = StdioServerParameters(command=sys.executable, args=[hours.__file__, 'mcp'],
-                                           env={k: os.environ[k] for k in ('HOURS_URL', 'HOURS_TOKEN')})
+                                           env={k: os.environ[k] for k in ('HOURS_URL', 'XDG_CONFIG_HOME')})
             async with stdio_client(params) as streams, ClientSession(*streams) as session:
                 await session.initialize()
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}

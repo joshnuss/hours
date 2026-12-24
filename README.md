@@ -49,15 +49,20 @@ The optional SvelteKit server stores whole Markdown days in SQLite. It never sca
 npm --prefix web ci
 npm --prefix web run check
 npm --prefix web run build
-export HOURS_TOKEN="$(openssl rand -hex 32)"
+export HOURS_SETUP_CODE="$(openssl rand -hex 32)"
+printf 'One-time setup code: %s\n' "$HOURS_SETUP_CODE"
 npm --prefix web start
 ```
 
-Open the server in a browser and sign in with the token. It stays in this tab until you sign out or close it. Tap an activity to edit it or open a day from Weekly or Monthly. The browser refreshes after saves and reconnects. For development, `npm --prefix web run dev` runs the UI and API together. After building, run `npm --prefix web test` with Playwright Chromium installed or `CHROME_PATH` set to a Chrome executable.
+Open `http://localhost:8765` in a passkey-capable browser. Use **localhost**, not the numeric IP in the server log. Enter the private setup code and create a passkey. Only the first registration succeeds. Stop the server, `unset HOURS_SETUP_CODE`, then run `npm --prefix web start` again. The previous `HOURS_TOKEN` no longer grants access, including for existing journals. Existing Markdown and revisions stay in SQLite.
 
-The server listens on `127.0.0.1:8765` by default (`HOST` and `PORT`). For other devices, use an HTTPS reverse proxy with response buffering disabled for `/api/events`. Use one server process so all subscribers receive live updates. Keep a stable random `HOURS_TOKEN` private: anyone with it can read and edit the entire journal. Back up `HOURS_DB` (default `~/.local/share/hours/journal.sqlite3`), which retains all revisions.
+Each journal has **one owner passkey**. Use a passkey provider that syncs to your other devices and has a recovery plan. There is no password fallback or web reset. Browser sessions last up to 30 days; signing out invalidates the current session. Tap an activity to edit it or open a day from Weekly or Monthly. The browser refreshes after saves and reconnects.
 
-Send `Authorization: Bearer <token>` on every API request. Dates are local calendar dates (`YYYY-MM-DD`).
+For access beyond your computer, choose a stable domain **before registration**. Passkeys are bound to the hostname. Use an HTTPS reverse proxy, set `ORIGIN` to the exact public origin (e.g. `https://hours.example.org`, no trailing slash), and disable buffering on `/api/events`. The server listens on `127.0.0.1:8765` by default (`HOST` and `PORT`). Run one process for pending approvals and live updates. Use persistent storage and back up `HOURS_DB` (default `~/.local/share/hours/journal.sqlite3`) outside the web root. The database contains all revisions and access records.
+
+For development, `npm --prefix web run dev` runs both UI and API. After building, `npm --prefix web test` uses Python 3 and Playwright Chromium (or `CHROME_PATH`) with a virtual authenticator and temporary journals.
+
+Browser requests use the HTTP-only session cookie. The CLI sends its own revocable device credential in the authorization header. Dates are local calendar dates (`YYYY-MM-DD`).
 
 | Request | Result |
 | --- | --- |
@@ -68,8 +73,17 @@ Send `Authorization: Bearer <token>` on every API request. Dates are local calen
 
 ## Desktop sync and MCP
 
-Set `HOURS_URL` to the HTTPS origin (or `http://127.0.0.1:8765` locally) and set the same `HOURS_TOKEN` on each desktop. Run `hours sync` before editing and after closing your editor. The first sync uploads **all** dated UTF-8 Markdown files in `HOURS_DIR` (default `~/hours`) and downloads missing days. For a trial, use a separate directory and database. Removing a file locally restores it at the next sync. Save an empty file to clear a day everywhere.
+On each desktop, set `HOURS_URL` to the same origin and run `hours login`:
+
+```sh
+export HOURS_URL=http://localhost:8765
+hours login
+```
+
+The CLI prints a link and opens your browser. **Only approve a login you started and whose six digits match your terminal.** The link expires in five minutes. Confirm with your passkey. The CLI never receives the passkey. It saves a separate credential per origin under `$XDG_CONFIG_HOME/hours` (default `~/.config/hours`) with owner-only file permissions. Keep this directory private. Run `hours logout` to revoke and remove it, or revoke a lost device in the web app. Browser sign-out does not revoke CLI devices.
+
+Run `hours sync` before editing and after closing your editor. The first sync uploads **all** dated UTF-8 Markdown files in `HOURS_DIR` (default `~/hours`) and downloads missing days. For a trial, use a separate directory and database. Removing a file locally restores it at the next sync. Save an empty file to clear a day everywhere.
 
 If two devices edit the same day, sync leaves your draft alone and prints the path of a remote copy. Compare them, edit your normal file and run `hours sync --resolve YYYY-MM-DD`. Another change during review causes a new conflict. Keep `.hours-sync/` private and local: it contains sync state, previous files and conflict copies.
 
-For an optional stdio MCP bridge, install `pip install '.[mcp]'` in a Python 3.10+ virtual environment. Configure a trusted host to launch `hours mcp` with `HOURS_URL` and `HOURS_TOKEN` in its environment. `hours_day` opens a Markdown editor in MCP Apps hosts. Text clients can also call `hours_day`, `hours_range` and `hours_save`. Review any `conflict: true` response before saving again. Run `python3 -m unittest discover -s tests` after building the web app to exercise the integrations.
+For an optional stdio MCP bridge, install `pip install '.[mcp]'` in a Python 3.10+ virtual environment. After `hours login`, configure a trusted host to launch `hours mcp` as the same OS user with the same `HOURS_URL` and configuration directory. `hours_day` opens a Markdown editor in MCP Apps hosts. Text clients can also call `hours_day`, `hours_range` and `hours_save`. Review any `conflict: true` response before saving again. Run `python3 -m unittest discover -s tests` after building the web app to exercise the integrations.

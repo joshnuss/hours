@@ -1,9 +1,15 @@
 """HTTP client shared by the desktop journal and MCP tools."""
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import os
+from pathlib import Path
+import re
+import socket
 import tempfile
+import time
+import webbrowser
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -15,11 +21,73 @@ def check_date(value):
     return value
 
 
-def token():
-    secret = os.getenv('HOURS_TOKEN', '')
-    if not secret or not secret.isascii() or not secret.isprintable() or ' ' in secret:
-        raise ValueError('Set HOURS_TOKEN to a random token without spaces.')
-    return secret
+def origin():
+    value = os.getenv('HOURS_URL', '').rstrip('/')
+    url = urlsplit(value)
+    if (not url.hostname or url.username is not None or url.path or url.query or url.fragment
+            or not re.fullmatch(r'[\w.\-]+(?::\d+)?', url.netloc, re.ASCII)
+            or not (url.scheme == 'https' or (url.scheme == 'http' and url.hostname == 'localhost'))):
+        raise ValueError('Set HOURS_URL to an HTTPS origin or http://localhost:8765.')
+    return value
+
+
+def credential_path(url):
+    config = Path(os.getenv('XDG_CONFIG_HOME') or Path.home() / '.config')
+    return config / 'hours' / hashlib.sha256(url.encode()).hexdigest()
+
+
+def device_request(url, action, body, token=None):
+    req = Request(url + '/api/auth/device/' + action, data=json.dumps(body).encode(),
+                  headers={'Content-Type': 'application/json'})
+    if token:
+        req.add_unredirected_header('Authorization', 'Bearer ' + token)
+    try:
+        with urlopen(req, timeout=15) as response:
+            return json.load(response)
+    except HTTPError as exc:
+        with exc:
+            if action == 'logout' and exc.code == 401:
+                return  # Already revoked in the browser.
+            if exc.code == 409:
+                raise ValueError(f'Set up your passkey at {url} first.') from exc
+            raise ValueError(f'Hours {action}: {exc.code} {exc.reason}') from exc
+
+
+def login():
+    url = origin()
+    path = credential_path(url)
+    if path.exists():
+        raise ValueError('This device already has a login. Run hours logout before signing in again.')
+    name = re.sub(r'[^a-zA-Z0-9._-]', '-', socket.gethostname())[:64] or 'Hours CLI'
+    device = device_request(url, 'start', {'name': name})
+    if not re.fullmatch(r'[\w-]{43}', device.get('id', ''), re.ASCII) or not re.fullmatch(r'[0-9]{6}', device.get('code', '')):
+        raise ValueError('Invalid device request')
+    link = f"{url}/cli?device={device['id']}"
+    print(f"Open {link}\nApprove only if the code matches: {device['code']}", flush=True)
+    deadline = time.monotonic() + 300
+    webbrowser.open(link)
+    while time.monotonic() < deadline:
+        result = device_request(url, 'poll', {'id': device['id'], 'pollSecret': device['pollSecret']})
+        if result.get('pending'):
+            time.sleep(2)
+            continue
+        if not re.fullmatch(r'[\w-]{43}', result.get('token', ''), re.ASCII):
+            raise ValueError('Invalid device credential')
+        path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as output:
+            output.write(result['token'])
+        print(f'Signed in to {url}.')
+        return
+    raise ValueError('Approval expired. Run hours login again.')
+
+
+def logout():
+    url = origin()
+    path = credential_path(url)
+    if path.exists():
+        device_request(url, 'logout', {}, path.read_text())
+        path.unlink()
+    print(f'Signed out of {url}.')
 
 
 class Conflict(ValueError):
@@ -30,13 +98,11 @@ class Conflict(ValueError):
 
 class Client:
     def __init__(self):
-        self.url = os.getenv('HOURS_URL', '').rstrip('/')
-        url = urlsplit(self.url)
-        loopback = url.scheme == 'http' and url.hostname in ('localhost', '127.0.0.1', '::1')
-        if (url.username is not None or url.query or url.fragment or not url.hostname
-                or (url.scheme != 'https' and not loopback)):
-            raise ValueError('Set HOURS_URL to an HTTPS server or http://127.0.0.1:8765.')
-        self.secret = token()
+        self.url = origin()
+        try:
+            self.secret = credential_path(self.url).read_text()
+        except FileNotFoundError as exc:
+            raise ValueError('Run hours login to approve this device.') from exc
 
     def request(self, suffix='', body=None):
         req = Request(self.url + '/api/days' + suffix,
@@ -50,6 +116,8 @@ class Client:
             with exc:
                 if exc.code == 409:
                     raise Conflict(json.load(exc)) from exc
+                if exc.code == 401:
+                    raise ValueError('Hours server: 401. Run hours logout and hours login again.') from exc
                 raise ValueError(f'Hours server: {exc.code} {exc.reason}') from exc
 
     def save(self, date, markdown, revision):
