@@ -1,7 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
-import { chatTime as time } from '#lib/journal.js';
 import { assistantAuthorized, scope } from '#lib/server/oauth.js';
 import { activities, applyChange, date, daySchema, inputs, range } from '#lib/server/activities.js';
 import view from '../../../day.html?raw';
@@ -38,31 +37,16 @@ function reply(structuredContent: Record<string, unknown>) {
 function write(change: Parameters<typeof applyChange>[0]) {
   const { result, index, previous } = applyChange(change);
   if (result.conflict || index === undefined) return reply(result);
-  const entry = result.entries[index];
-  let summary: string;
-  switch (change.op) {
-    case 'add':
-      summary = `Added ${entry.activity} · ${time(entry.minutes)}`;
-      break;
-    case 'remove':
-      summary = `Removed ${previous.activity} · ${time(previous.minutes)}`;
-      break;
-    case 'move':
-      summary = `Moved ${previous.activity} · #${index + 1} → #${change.to + 1}`;
-      break;
-    case 'edit': {
-      const name =
-        previous.activity === entry.activity
-          ? entry.activity
-          : `${previous.activity} → ${entry.activity}`;
-      const duration =
-        previous.minutes === entry.minutes
-          ? time(entry.minutes)
-          : `${time(previous.minutes)} → ${time(entry.minutes)}`;
-      summary = `Edited ${name} · ${duration}`;
-    }
-  }
-  return { ...reply(result), _meta: { summary } };
+  const { activity, minutes } =
+    change.op === 'remove' || change.op === 'move' ? previous : result.entries[index];
+  const modification = {
+    op: change.op,
+    activity,
+    minutes,
+    ...(change.op === 'move' && { from: index + 1, to: change.to + 1 }),
+    ...(change.op === 'edit' && { oldActivity: previous.activity, oldMinutes: previous.minutes }),
+  };
+  return { ...reply(result), _meta: { modification } };
 }
 
 export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } }) => {

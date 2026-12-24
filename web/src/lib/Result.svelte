@@ -1,8 +1,18 @@
 <script lang="ts">
-  import { chatTime as time, type RecordDay } from './journal';
+  import { chatTime as time, type Change, type RecordDay } from './journal';
 
   type Result = (RecordDay & { conflict?: boolean }) | { days: RecordDay[] };
-  type Metadata = { start?: string; end?: string; summary?: string };
+  type Modification = {
+    op: Change['op'];
+    activity: string;
+    minutes: number;
+    oldActivity?: string;
+    oldMinutes?: number;
+    from?: number;
+    to?: number;
+  };
+  type Metadata = { start?: string; end?: string; modification?: Modification };
+  const labels = { add: 'Added', edit: 'Edited', move: 'Moved', remove: 'Removed' };
   let result = $state.raw<Result | null>();
   let meta = $state.raw<Metadata>();
 
@@ -13,6 +23,14 @@
 
   const date = (iso: string) => new Date(`${iso}T12:00:00`);
   const format = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
+  const dayLabel = {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  } as const;
+  const weekday = new Intl.DateTimeFormat('en-US', { ...dayLabel, year: 'numeric' });
+  const rangeDay = new Intl.DateTimeFormat('en-US', dayLabel);
+  const change = $derived(meta?.modification);
   const days = $derived(result && 'days' in result ? result.days : result ? [result] : []);
   const start = $derived(meta?.start ?? days[0]?.date);
   const end = $derived(meta?.end ?? days.at(-1)?.date);
@@ -31,18 +49,55 @@
     <p role="alert">Could not load this result. Try again.</p>
   {:else if 'conflict' in result}
     {#if result.conflict}
-      <p role="alert">{format.format(date(result.date))} changed. Nothing saved.</p>
+      <p role="alert">{weekday.format(date(result.date))} changed. Nothing saved.</p>
     {:else}
-      <p class="wrap-anywhere font-medium">{meta?.summary ?? 'Saved'}</p>
-      <p class="mt-1 flex flex-wrap justify-between gap-x-2">
-        <span class="text-muted-foreground">{format.format(date(result.date))}</span>
-        <strong>{total} total</strong>
-      </p>
+      <div class="flex flex-wrap items-baseline justify-between gap-x-2">
+        <strong>{change ? labels[change.op] : 'Saved'}</strong>
+        <span class="text-xs text-muted-foreground">{weekday.format(date(result.date))}</span>
+      </div>
+      <table class="w-full text-left">
+        {#if change}
+          <tbody>
+            <tr>
+              <td>
+                {#if change.op === 'remove'}
+                  <del>{change.activity}</del>
+                {:else}
+                  {#if change.oldActivity && change.oldActivity !== change.activity}
+                    <del class="block">{change.oldActivity}</del>
+                  {/if}
+                  {change.activity}
+                  {#if change.op === 'move'}
+                    <span class="whitespace-nowrap text-muted-foreground">
+                      #{change.from} → #{change.to}
+                    </span>
+                  {/if}
+                {/if}
+              </td>
+              <td>
+                {#if change.op === 'remove'}
+                  <del>{time(change.minutes)}</del>
+                {:else}
+                  {#if change.oldMinutes !== undefined && change.oldMinutes !== change.minutes}
+                    <del class="mr-2">{time(change.oldMinutes)}</del>
+                  {/if}
+                  {change.op === 'add' ? '+' : ''}{time(change.minutes)}
+                {/if}
+              </td>
+            </tr>
+          </tbody>
+        {/if}
+        <tfoot class="font-semibold"><tr><th>Total</th><td>{total}</td></tr></tfoot>
+      </table>
     {/if}
   {:else}
     <table class="w-full text-left">
       <caption class="pb-2 text-left text-base font-semibold tracking-tight">
-        {start && end ? format.formatRange(date(start), date(end)) : 'Hours'}
+        {single
+          ? weekday.format(date(start))
+          : start && end
+            ? format.formatRange(date(start), date(end))
+            : 'Hours'}
       </caption>
       <thead class="text-xs text-muted-foreground">
         <tr><th>{single ? 'Activity' : 'Date'}</th><th>Time</th></tr>
@@ -59,7 +114,7 @@
         {:else}
           {#each days as day}
             <tr>
-              <td>{format.format(date(day.date))}</td><td>
+              <td>{rangeDay.format(date(day.date))}</td><td>
                 {day.invalid ? 'Check times' : time(day.total)}
               </td>
             </tr>
@@ -74,6 +129,12 @@
 </main>
 
 <style>
+  del {
+    color: var(--color-muted-foreground);
+  }
+  tr:has(del) td {
+    vertical-align: bottom;
+  }
   th,
   td {
     padding-block: 0.375rem;
