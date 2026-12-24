@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Clock3, ChevronLeft, ChevronRight, Copy, LogOut, Fingerprint } from '@lucide/svelte';
-  import Devices from '#lib/Devices.svelte';
+  import Settings from '#lib/Settings.svelte';
   import { auth, passkey } from '#lib/passkey.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
@@ -189,7 +189,7 @@
             ? 'Live'
             : 'Connecting…'}
         </span>
-        <Devices />
+        <Settings />
         <Button
           variant="ghost"
           aria-label="Sign out"
@@ -219,6 +219,12 @@
         <p class="eyebrow font-normal">
           Enter your server’s one-time setup code to create a passkey for this journal.
         </p>
+        {#if location.hostname === 'localhost'}
+          <p class="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
+            A localhost passkey only works on localhost. To use Hours across devices, open your
+            permanent HTTPS address before creating the passkey.
+          </p>
+        {/if}
         <label>
           Setup code<Input
             type="password"

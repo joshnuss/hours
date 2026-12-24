@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium, devices, request } from 'playwright';
 import { startJournal } from './fixture.mjs';
@@ -60,7 +61,12 @@ test('live calendar totals and draft-safe edits against the Hours server', async
   assert.equal((await poll()).status(), 404);
   await page.goto(origin);
   await button('Sign in with passkey');
-  await button('Connected devices');
+  await button('Settings');
+  await page.getByText(`${origin}/mcp`, { exact: true }).waitFor();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await button('Copy');
+  await page.getByText('Copied', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${origin}/mcp`);
   await page.getByText('Test desktop').waitFor();
   await button('Revoke');
   await page
@@ -70,6 +76,86 @@ test('live calendar totals and draft-safe edits against the Hours server', async
   await page.getByText(/No connected devices/).waitFor();
   assert.equal((await cliRead()).status(), 401);
   await button('Close');
+  await t.test('approve, use and disconnect a remote assistant', async () => {
+    await button('Sign out');
+    await page.getByText('Sign in with passkey').waitFor();
+    const redirect_uri = 'https://assistant.example.com/oauth/callback';
+    const resource = `${origin}/mcp`;
+    const registration = await cli.post('/oauth/register', {
+      data: {
+        client_name: 'Journal helper',
+        redirect_uris: [redirect_uri],
+        token_endpoint_auth_method: 'none',
+      },
+    });
+    assert.ok(registration.ok(), await registration.text());
+    const { client_id } = await registration.json();
+    await page.route(`${redirect_uri}*`, (route) =>
+      route.fulfill({ body: 'Returned to assistant' }),
+    );
+    async function consent(action) {
+      const code_verifier = randomBytes(32).toString('base64url');
+      const query = new URLSearchParams({
+        client_id,
+        redirect_uri,
+        resource,
+        scope: 'hours:journal',
+        response_type: 'code',
+        code_challenge_method: 'S256',
+        code_challenge: createHash('sha256').update(code_verifier).digest('base64url'),
+        state: 'browser-test',
+      });
+      const consentPage = await page.goto(`${origin}/oauth/authorize?${query}`);
+      assert.equal(consentPage.headers()['x-frame-options'], 'DENY');
+      await page.getByText(redirect_uri, { exact: true }).waitFor();
+      await page.getByText(/read and edit your entire journal/).waitFor();
+      await button(action);
+      await page.waitForURL(`${redirect_uri}*`);
+      const params = new URL(page.url()).searchParams;
+      assert.equal(params.get('state'), 'browser-test');
+      return { params, code_verifier };
+    }
+    const denial = await consent('Deny');
+    assert.equal(denial.params.get('error'), 'access_denied');
+    assert.equal(denial.params.has('code'), false);
+    const { params, code_verifier } = await consent('Approve with passkey');
+    const exchange = await cli.post('/oauth/token', {
+      form: {
+        grant_type: 'authorization_code',
+        code: params.get('code'),
+        client_id,
+        redirect_uri,
+        resource,
+        code_verifier,
+      },
+    });
+    assert.ok(exchange.ok(), await exchange.text());
+    const { access_token } = await exchange.json();
+    const tools = () =>
+      cli.post(resource, {
+        headers: {
+          Authorization: `Bearer ${access_token}`,
+          Accept: 'application/json, text/event-stream',
+        },
+        data: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+      });
+    const result = await tools();
+    assert.equal(result.status(), 200);
+    assert.ok((await result.json()).result.tools.some((tool) => tool.name === 'hours_day'));
+    assert.equal((await page.request.get(url)).status(), 401);
+    await page.goto(origin);
+    await button('Sign in with passkey');
+    await button('Settings');
+    await page.getByText('Journal helper').waitFor();
+    await button('Disconnect');
+    await page
+      .getByRole('dialog', { name: 'Disconnect assistant?' })
+      .getByRole('button', { name: 'Disconnect' })
+      .tap();
+    await page.getByText('No assistants connected.').waitFor();
+    assert.equal((await tools()).status(), 401);
+    await button('Close');
+  });
   await update('# Work\r\n- 1h Planning');
   for (const [date, markdown] of [
     ['2026-12-01', '- 3h Reports'],

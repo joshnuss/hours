@@ -12,17 +12,20 @@ export async function auth(path: string, body?: object) {
   return data;
 }
 
-export async function passkey({ setupCode, device }: { setupCode?: string; device?: string } = {}) {
+export async function passkey({
+  setupCode,
+  ...grant
+}: { setupCode?: string; device?: string; assistant?: string } = {}) {
   if (!window.isSecureContext || !window.PublicKeyCredential)
     throw new Error('Passkeys require a supported browser on HTTPS or localhost.');
   const action = setupCode === undefined ? 'login' : 'register';
-  const optionsJSON = await auth(`${action}/options`, { setupCode, device });
+  const optionsJSON = await auth(`${action}/options`, { setupCode, ...grant });
   try {
     const response =
       action === 'register'
         ? await startRegistration({ optionsJSON })
         : await startAuthentication({ optionsJSON });
-    await auth(`${action}/verify`, { device, response });
+    return await auth(`${action}/verify`, { ...grant, response });
   } catch (error) {
     if (error instanceof Error && error.name === 'NotAllowedError')
       throw new Error('Passkey request canceled or timed out. Please try again.');
