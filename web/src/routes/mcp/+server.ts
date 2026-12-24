@@ -3,7 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { z } from 'zod';
 import { assistantAuthorized, scope } from '#lib/server/oauth.js';
 import { activities, applyChange, date, daySchema, inputs, range } from '#lib/server/activities.js';
-import editor from '../../../../hours_shared/day.html?raw';
+import editor from '../../../day.html?raw';
 import type { RequestHandler } from './$types';
 
 const outputSchema = daySchema.extend({

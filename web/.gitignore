@@ -8,6 +8,7 @@ node_modules
 .cloudflare
 /.svelte-kit
 /build
+/day.html
 
 # OS
 .DS_Store
