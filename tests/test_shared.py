@@ -125,6 +125,7 @@ class JournalTests(unittest.TestCase):
     def test_mcp_round_trip(self):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
+        from mcp.shared.exceptions import McpError
 
         async def exercise():
             params = StdioServerParameters(command=sys.executable, args=[hours.__file__, 'mcp'],
@@ -138,14 +139,13 @@ class JournalTests(unittest.TestCase):
                 self.assertIn(self.client.url + '/mcp', startup)
                 self.assertIn('Waiting for a client on stdin. No HTTP listener started.', startup)
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
-                uri = tools['hours_day'].meta['ui']['resourceUri']
-                resource = (await session.read_resource(uri)).contents[0]
-                self.assertEqual(resource.mimeType, 'text/html;profile=mcp-app')
-                self.assertIn('hours_range', resource.text)
-                self.assertNotIn('markdown', resource.text.lower())
+                self.assertEqual((await session.list_resources()).resources, [])
+                with self.assertRaises(McpError):
+                    await session.read_resource('ui://hours/day.html')
                 self.assertEqual(set(tools), {'hours_day', 'hours_range', 'hours_add', 'hours_edit',
                                               'hours_move', 'hours_remove'})
                 for tool in tools.values():
+                    self.assertNotIn('ui', tool.meta or {})
                     self.assertTrue(tool.outputSchema.get('properties'))
                     self.assertNotIn('markdown', str((tool.inputSchema, tool.outputSchema)).lower())
                 self.assertEqual(set(tools['hours_remove'].inputSchema['required']), {'date', 'revision', 'id'})
@@ -179,7 +179,6 @@ class JournalTests(unittest.TestCase):
                 self.assertEqual(saved, await call('day'))
                 period = await session.call_tool('hours_range', {'start': self.date, 'end': self.date})
                 self.assertEqual(period.structuredContent, {'days': [saved]})
-                self.assertNotIn(self.client.secret, resource.text)
                 invalid = await session.call_tool('hours_day', {'date': 'private-invalid-date'})
                 self.assertTrue(invalid.isError)
             log.seek(0)

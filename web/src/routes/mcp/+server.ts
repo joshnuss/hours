@@ -3,7 +3,6 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { z } from 'zod';
 import { assistantAuthorized, scope } from '#lib/server/oauth.js';
 import { activities, applyChange, date, daySchema, inputs, range } from '#lib/server/activities.js';
-import editor from '../../../../hours_shared/day.html?raw';
 import type { RequestHandler } from './$types';
 
 const outputSchema = daySchema.extend({
@@ -11,8 +10,6 @@ const outputSchema = daySchema.extend({
     .boolean()
     .describe('If true, nothing changed. Review the returned day before retrying.'),
 });
-const uri = 'ui://hours/day.html';
-const mimeType = 'text/html;profile=mcp-app';
 
 const methods = new Set([
   'initialize',
@@ -35,7 +32,7 @@ function reply(structuredContent: Record<string, unknown>) {
 
 export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } }) => {
   if (!assistantAuthorized(request, `${url.origin}/mcp`))
-    // Some MCP hosts forward only the response body in the frame's error message.
+    // Some MCP hosts forward only the response body in the error message.
     return Response.json(
       { error: 'Unauthorized' },
       {
@@ -48,17 +45,13 @@ export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } })
   if (request.method !== 'POST')
     return new Response(null, { status: 405, headers: { Allow: 'POST' } });
 
-  function logged<T extends ReturnType<typeof reply> | { contents: unknown[] }>(
-    name: string,
-    run: () => T,
-  ) {
+  function logged(name: string, run: () => ReturnType<typeof reply>) {
     const started = performance.now();
     mcpLog(`${name} start`);
     let outcome = 'error';
     try {
       const result = run();
-      outcome =
-        'structuredContent' in result && result.structuredContent.conflict ? 'conflict' : 'ok';
+      outcome = result.structuredContent.conflict ? 'conflict' : 'ok';
       return result;
     } finally {
       mcpLog(`${name} ${outcome} ${Math.round(performance.now() - started)}ms`);
@@ -66,11 +59,6 @@ export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } })
   }
 
   const server = new McpServer({ name: 'Hours', version: '1.0.0' });
-  server.registerResource('Day editor', uri, { mimeType }, () =>
-    logged('journal', () => ({
-      contents: [{ uri, mimeType, text: editor }],
-    })),
-  );
   server.registerTool(
     'hours_day',
     {
@@ -78,7 +66,6 @@ export const POST: RequestHandler = async ({ request, url, locals: { mcpLog } })
       inputSchema: { date },
       outputSchema: daySchema,
       annotations: { readOnlyHint: true },
-      _meta: { ui: { resourceUri: uri } },
     },
     ({ date }) => logged('hours_day', () => reply(activities(date))),
   );

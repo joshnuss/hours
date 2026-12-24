@@ -84,11 +84,9 @@ Once connected, ask your assistant:
 - “Make a timesheet for last week with one row per day and a weekly total.”
 - “Group this month’s hours by client. List activities without a clear client separately.”
 
-If your assistant supports MCP Apps, try “Open today’s journal in the Hours editor.”
-
 ### Activity tools
 
-Both transports use the same six tools. Update the server and local client together and refresh the tool list. Individual activity tools replace `hours_save`.
+HTTP and stdio expose the same six activity tools. For visual editing, open the Hours dashboard in your browser. After updating the server and local client, refresh your assistant’s tool list.
 
 - Read `hours_day(date)` or `hours_range(start, end)` with YYYY-MM-DD dates. Each day includes its revision, entries with IDs, activities, durations and minutes, and a total in minutes. A nonzero `invalid` marks the first line to correct on desktop before editing.
 - Pass the date and revision to every write. `hours_add` appends an activity and duration (for example, `45m`). `hours_edit` takes one ID and just the fields to change. `hours_move` takes one ID and a zero-based destination `to`. Only `hours_remove` deletes an activity, by ID.

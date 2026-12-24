@@ -251,6 +251,8 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
       requestInit: { headers: { ...headers, ...browser } },
     }),
   );
+  assert.equal(client.getServerCapabilities().resources, undefined);
+  await assert.rejects(client.readResource({ uri: 'ui://hours/day.html' }), { code: -32601 });
   const tools = (await client.listTools()).tools;
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     'hours_add',
@@ -261,6 +263,7 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
     'hours_remove',
   ]);
   for (const tool of tools) {
+    assert.equal(tool._meta?.ui, undefined);
     assert.ok(tool.outputSchema.properties);
     assert.doesNotMatch(JSON.stringify(tool), /markdown/i);
   }
@@ -280,63 +283,18 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
     { id: day.entries[0].id, activity: 'Café', duration: '1h', minutes: 60 },
   ]);
   assert.equal((await call('hours_range', { start: date, end: '2023-12-31' })).days.length, 2);
-  const html = (await client.readResource({ uri: 'ui://hours/day.html' })).contents[0].text;
-  assert.ok(!html.includes(tokens.access_token));
-  const host = await page.context().browser().newPage();
-  host.setDefaultTimeout(4000);
-  await host.goto(`${origin}/api/auth/status`);
-  await host.setContent('<body></body>');
-  const calls = [];
-  await host.exposeFunction('tool', (params) => {
-    calls.push(params);
-    return client.callTool(params);
-  });
-  await host.evaluate(
-    ({ html, day }) => {
-      const frame = document.createElement('iframe');
-      frame.sandbox = 'allow-scripts';
-      frame.width = '600';
-      frame.height = '900';
-      addEventListener('message', async ({ source, data: { id, method, params } }) => {
-        if (source !== frame.contentWindow) return;
-        const send = (message) => source.postMessage({ jsonrpc: '2.0', ...message }, '*');
-        if (method === 'ui/initialize') send({ id, result: {} });
-        if (method === 'ui/notifications/initialized')
-          send({ method: 'ui/notifications/tool-result', params: { structuredContent: day } });
-        if (method === 'tools/call') {
-          try {
-            send({ id, result: await window.tool(params) });
-          } catch (error) {
-            send({ id, error: { message: error.message } });
-          }
-        }
-      });
-      frame.srcdoc = html;
-      document.body.append(frame);
-    },
-    { html, day },
-  );
-  const app = host.frameLocator('iframe');
-  await app.getByText('Live', { exact: true }).waitFor();
   const added = await call('hours_add', {
     date,
     revision: day.revision,
     activity: 'Walk',
     duration: '15m',
   });
-  await app.getByText('Walk', { exact: true }).waitFor();
-  await app.getByRole('button', { name: 'Edit Café' }).click();
-  await app.locator('#activity').fill('Design');
-  await app.locator('#save').click();
-  await app.getByText('Design', { exact: true }).waitFor();
-  assert.deepEqual(calls.find((c) => c.name === 'hours_edit').arguments, {
+  const edited = await call('hours_edit', {
     date,
     revision: added.revision,
     id: added.entries[0].id,
     activity: 'Design',
-    duration: '1h',
   });
-  const edited = await call('hours_day', { date });
   const desktop = async () => (await page.request.get(`${origin}/api/days/${date}`)).json();
   assert.equal((await desktop()).markdown, '# Notes\r\n\r\n- 1h Design  \r\n- 15m Walk\r\n');
   const target = { date, revision: edited.revision, id: edited.entries[0].id };
@@ -377,19 +335,13 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
     id: shortened.entries[0].id,
   });
   assert.equal(removed.conflict, false);
-  await app.getByText('Walk', { exact: true }).waitFor({ state: 'hidden' });
-  await app.getByRole('button', { name: 'Edit Design' }).click();
-  await app.locator('#activity').fill('My draft');
+  assert.deepEqual(removed.entries.map((e) => e.activity), ['Design']);
   const update = (revision, markdown) =>
     page.request.put(`${origin}/api/days/${date}`, {
       headers: { origin },
       data: { revision, markdown },
     });
   const saved = await (await update(removed.revision, '- 10m Meet')).json();
-  await app.getByText('Meet', { exact: true }).waitFor();
-  assert.equal(await app.locator('#activity').inputValue(), 'My draft');
-  assert.ok(await app.locator('#save').isDisabled());
-  assert.equal(await app.locator('#week-total').innerText(), '10m');
   const latest = await call('hours_day', { date });
   assert.equal(latest.entries[0].activity, 'Meet');
   assert.deepEqual(await call('hours_edit', { ...target, activity: 'Stale' }), {
@@ -400,10 +352,7 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
   const refresh = (refresh_token) => token({ grant_type: 'refresh_token', refresh_token });
   const rotated = await (await refresh(tokens.refresh_token)).json();
   assert.ok(rotated.access_token);
-  await update(saved.revision, '- 30m Private');
-  await app.locator('main').waitFor({ state: 'hidden' });
-  assert.doesNotMatch(await app.locator('body').innerText(), /Private/);
-  await host.close();
+  await assert.rejects(client.callTool({ name: 'hours_day', arguments: { date } }), { code: 401 });
   await client.close();
   assert.equal((await fetch(serverUrl, { headers })).status, 401);
   const logs = errors.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
@@ -417,7 +366,7 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
   const trace = logs.split('\n').filter((line) => line.includes(`${request} `)).join('\n');
   assert.match(trace, /POST start.*tools\/call.*hours_day start.*hours_day ok \d+ms.*HTTP 200 \d+ms/s);
   assert.ok(!logs.includes(tokens.access_token));
-  assert.doesNotMatch(logs, /Café|Design|Private|2020-02-29/);
+  assert.doesNotMatch(logs, /Café|Design|2020-02-29/);
   const list = async () =>
     (await (await page.request.get(`${origin}/api/auth/assistants`)).json()).assistants;
   assert.equal((await list()).length, 1);
