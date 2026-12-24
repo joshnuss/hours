@@ -41,7 +41,7 @@
     error = '';
     input?.focus();
   }
-  async function submit(event: SubmitEvent) {
+  async function submit(event: SubmitEvent | MouseEvent) {
     event.preventDefault();
     const value = duration.trim().replace(/h\s+(?=\d)/, 'h');
     if (!activity.trim() || !Number.isFinite(minutes(value))) {
@@ -172,7 +172,8 @@
           autocapitalize="off"
         />
       </label>
-      <Button type="submit" id="save" disabled={!!stale || !!day.invalid} class="h-11 px-4">
+      <!-- Sandboxed MCP hosts can block form submission before the submit event fires. -->
+      <Button type="submit" onclick={submit} id="save" disabled={!!stale || !!day.invalid} class="h-11 px-4">
         {editing ? 'Save' : 'Add'}
       </Button>
     </div>

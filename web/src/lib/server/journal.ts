@@ -30,6 +30,11 @@ export function readRange(from: string, to: string) {
 
 const listeners = new Set<() => void>();
 
+export function latestRevision() {
+  return db().prepare('SELECT coalesce(max(revision), 0) AS revision FROM edits').get()!
+    .revision as number;
+}
+
 export function onChange(notify: () => void) {
   listeners.add(notify);
   return () => listeners.delete(notify);
