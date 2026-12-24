@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { WebAuthnAbortService } from '@simplewebauthn/browser';
   import { Clock3, ChevronLeft, ChevronRight, Copy, LogOut, Fingerprint } from '@lucide/svelte';
   import Settings from '#lib/Settings.svelte';
   import { auth, passkey } from '#lib/passkey.js';
@@ -26,6 +27,8 @@
   const periods = ['day', 'week', 'month'] as const;
   const labels = { day: 'Daily', week: 'Weekly', month: 'Monthly' };
   let registered = $state<boolean>(),
+    embedded = $state(false),
+    prompting = $state(false),
     setupCode = $state(''),
     signedIn = $state(false),
     busy = $state(false),
@@ -54,6 +57,7 @@
   let operation: Promise<void> | undefined;
 
   onMount(() => {
+    embedded = window.self !== window.top;
     sessionStorage.removeItem('hoursToken');
     checkSession();
   });
@@ -73,7 +77,9 @@
 
   function signIn() {
     return run(async () => {
-      await passkey(registered ? {} : { setupCode: setupCode.trim() });
+      await passkey(registered ? {} : { setupCode: setupCode.trim() }, (waiting) => {
+        prompting = waiting;
+      });
       registered = true;
       setupCode = '';
       await openJournal();
@@ -205,17 +211,29 @@
   {#if !signedIn}
     <form
       id="login"
-      inert={busy}
       class="panel mx-auto mt-[12vh] max-w-sm space-y-5 p-6"
       onsubmit={(event) => {
         event.preventDefault();
+        if (busy || embedded) return;
         if (registered === undefined) checkSession();
         else signIn();
       }}
     >
       <Fingerprint class="size-10 text-primary" />
       <h2>{registered === false ? 'Set up Hours' : 'Sign in to Hours'}</h2>
-      {#if registered === false}
+      {#if embedded}
+        <p class="text-sm text-muted-foreground">
+          Open Hours in its own tab so your browser can show the passkey prompt.
+        </p>
+        <Button
+          href={location.origin}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="h-11 w-full"
+        >
+          Open Hours in a new tab
+        </Button>
+      {:else if registered === false}
         <p class="eyebrow font-normal">
           Enter your server’s one-time setup code to create a passkey for this journal.
         </p>
@@ -228,6 +246,7 @@
         <label>
           Setup code<Input
             type="password"
+            disabled={busy}
             required
             autocomplete="off"
             class="h-11"
@@ -240,15 +259,34 @@
         </p>
       {/if}
       {#if message}<p role="alert">{message}</p>{/if}
-      <Button type="submit" disabled={busy} class="h-11 w-full">
-        {busy
-          ? 'Please wait…'
-          : registered === undefined
-            ? 'Try again'
-            : registered
-              ? 'Sign in with passkey'
-              : 'Create passkey'}
-      </Button>
+      {#if prompting}
+        <div role="status" class="space-y-1 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
+          <p class="font-semibold">Waiting for your device…</p>
+          <p>
+            Confirm the passkey prompt. If it doesn’t appear, cancel and open Hours directly in
+            Safari or Chrome.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          class="h-11 w-full"
+          onclick={() => WebAuthnAbortService.cancelCeremony()}
+        >
+          Cancel
+        </Button>
+      {:else if !embedded}
+        <Button type="submit" disabled={busy} class="h-11 w-full">
+          {busy
+            ? registered === false
+              ? 'Checking setup…'
+              : 'Opening Hours…'
+            : registered === undefined
+              ? 'Try again'
+              : registered
+                ? 'Sign in with passkey'
+                : 'Create passkey'}
+        </Button>
+      {/if}
     </form>
   {/if}
   {#if signedIn || dirty}

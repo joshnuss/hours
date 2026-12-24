@@ -23,14 +23,14 @@ test('live calendar totals and draft-safe edits against the Hours server', async
   assert.equal((await page.request.get(`${origin}/api/events`, { timeout: 2000 })).status(), 401);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
     options: {
       protocol: 'ctap2',
       transport: 'internal',
       hasResidentKey: true,
       hasUserVerification: true,
       isUserVerified: true,
-      automaticPresenceSimulation: true,
+      automaticPresenceSimulation: false,
     },
   });
   await page.goto(origin);
@@ -38,6 +38,11 @@ test('live calendar totals and draft-safe edits against the Hours server', async
   await button('Create passkey');
   await page.getByText('Check the server setup code.').waitFor();
   await page.getByLabel('Setup code').fill(process.env.HOURS_SETUP_CODE);
+  await button('Create passkey');
+  await page.getByText('Waiting for your device…').waitFor();
+  await button('Cancel');
+  await page.getByText('Passkey request canceled.').waitFor();
+  await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true });
   await button('Create passkey');
   await page.getByText('Live', { exact: true }).waitFor();
   await button('Sign out');

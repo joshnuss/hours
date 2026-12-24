@@ -12,23 +12,29 @@ export async function auth(path: string, body?: object) {
   return data;
 }
 
-export async function passkey({
-  setupCode,
-  ...grant
-}: { setupCode?: string; device?: string; assistant?: string } = {}) {
+export async function passkey(
+  { setupCode, ...grant }: { setupCode?: string; device?: string; assistant?: string } = {},
+  onPrompt?: (waiting: boolean) => void,
+) {
   if (!window.isSecureContext || !window.PublicKeyCredential)
     throw new Error('Passkeys require a supported browser on HTTPS or localhost.');
   const action = setupCode === undefined ? 'login' : 'register';
   const optionsJSON = await auth(`${action}/options`, { setupCode, ...grant });
+  onPrompt?.(true);
+  let response;
   try {
-    const response =
+    response =
       action === 'register'
         ? await startRegistration({ optionsJSON })
         : await startAuthentication({ optionsJSON });
-    return await auth(`${action}/verify`, { ...grant, response });
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError')
+      throw new Error('Passkey request canceled.');
     if (error instanceof Error && error.name === 'NotAllowedError')
-      throw new Error('Passkey request canceled or timed out. Please try again.');
+      throw new Error('Passkey request canceled or timed out. Try again in Safari or Chrome.');
     throw error;
+  } finally {
+    onPrompt?.(false);
   }
+  return auth(`${action}/verify`, { ...grant, response });
 }
