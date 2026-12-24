@@ -92,15 +92,16 @@ export function applyChange(change: Mutation) {
   const { date, revision } = change;
   const record = readDay(date);
   const { day, lines, slots } = parse(record);
-  if (revision !== day.revision) return { ...day, conflict: true };
+  if (revision !== day.revision) return { result: { ...day, conflict: true } };
   if (day.invalid) throw new InvalidChange(`Correct line ${day.invalid} on desktop first.`);
+  const index =
+    change.op === 'add' ? slots.length : day.entries.findIndex((entry) => entry.id === change.id);
+  if (index < 0) return { result: { ...day, conflict: true } };
   if (change.op === 'add') {
     const nl = record.markdown.match(/\r\n|[\r\n]/)?.[0] ?? '\n';
     if (record.markdown && !/[\r\n]$/.test(record.markdown)) lines.push(nl);
     lines.push(`- ${change.duration} ${change.activity}${nl}`);
   } else {
-    const index = day.entries.findIndex((entry) => entry.id === change.id);
-    if (index < 0) return { ...day, conflict: true };
     const line = slots[index];
     if (change.op === 'remove') lines.splice(line, 1);
     else if (change.op === 'edit') {
@@ -124,5 +125,9 @@ export function applyChange(change: Mutation) {
   if (Buffer.byteLength(JSON.stringify({ markdown, revision })) > 4 * 1024 * 1024)
     throw new InvalidChange('Day too large');
   const result = saveDay(date, markdown, revision);
-  return { ...parse(result.day).day, conflict: result.conflict };
+  return {
+    result: { ...parse(result.day).day, conflict: result.conflict },
+    index,
+    previous: day.entries[index],
+  };
 }
