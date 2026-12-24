@@ -262,6 +262,9 @@ Usage:
   hours +tuesday            Edit Tuesday on or after today (also +tue)
   hours stats [-1]          Browse this week or a relative week (Monday–Sunday)
   hours stats [-1] --plain  Print a weekly report
+  hours sync                Exchange Markdown with HOURS_URL
+  hours sync --resolve DATE Publish a reviewed conflict (YYYY-MM-DD)
+  hours mcp                 Start the optional MCP server on stdio
   hours export [day|week] [+-n] [--stdout]
                             Copy TSV (default: this week), or print it with --stdout
 
@@ -281,7 +284,15 @@ def main(argv=None):
         print(HELP)
         return 0
     try:
-        if args and args[0] == 'export':
+        if args == ['mcp']:
+            from hours_shared.app import run
+            run()
+        elif args and args[0] == 'sync':
+            from hours_shared import sync
+            if len(args) != 1 and not (len(args) == 3 and args[1] == '--resolve'):
+                raise ValueError('Usage: hours sync [--resolve YYYY-MM-DD]')
+            sync(data_dir(), args[2] if len(args) == 3 else None)
+        elif args and args[0] == 'export':
             args.pop(0)
             stdout = '--stdout' in args
             if stdout:
