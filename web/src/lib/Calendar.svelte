@@ -1,8 +1,12 @@
 <script lang="ts">
   import { iso, time, type Day } from './journal';
-  let { days, anchor, open }: { days: Day[]; anchor: Date; open: (date: Date) => void } = $props();
+  let { days, anchor, today, open }: {
+    days: Day[];
+    anchor: Date;
+    today: string;
+    open: (date: Date) => void;
+  } = $props();
   const weekly = $derived(days.length === 7);
-  const today = iso(new Date());
   const peak = $derived(Math.max(1, ...days.map((day) => day.total)));
 </script>
 
@@ -21,8 +25,8 @@
       class="flex flex-col items-center gap-1 rounded-xl py-2 text-xs hover:bg-muted min-[375px]:text-[13px] sm:text-sm {selected
         ? 'bg-blue-100 text-primary font-semibold inset-ring inset-ring-blue-300 hover:bg-blue-100'
         : logged
-          ? 'font-semibold text-[#486282]'
-          : 'font-medium text-stone-500'}"
+          ? 'font-semibold text-[#486282] dark:text-[#c6d9f3]'
+          : 'font-medium text-muted-foreground'}"
       style:grid-column-start={i === 0 ? ((day.local.getDay() + 6) % 7) + 1 : undefined}
       aria-label="{day.local.toLocaleDateString('en-US', {
         weekday: 'short',
@@ -33,7 +37,7 @@
       aria-pressed={selected}
       onclick={() => !selected && open(day.local)}
     >
-      <span class="text-base {day.date > today && !selected ? 'font-normal text-gray-500' : ''}">
+      <span class="text-base {day.date > today && !selected ? 'font-normal text-muted-foreground' : ''}">
         {day.local.getDate()}
       </span>
       {#if weekly}
@@ -45,6 +49,14 @@
         </span>
       {/if}
       {weekly || day.invalid || logged ? duration : '–'}
+      {#if !weekly}
+        <span aria-hidden="true" class="h-1 w-4/5 max-w-14 rounded-full bg-stone-100">
+          <span
+            class="block h-full rounded-full {selected ? 'bg-primary' : 'bg-[#788eaa] dark:bg-[#94b3db]'}"
+            style:width="{(day.total / peak) * 100}%"
+          ></span>
+        </span>
+      {/if}
     </button>
   {/each}
 </div>

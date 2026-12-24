@@ -37,7 +37,7 @@
   } = $props();
 
   const periods = ['day', 'week', 'month'] as const;
-  const labels = { day: 'Daily', week: 'Weekly', month: 'Monthly' };
+  const labels = { day: 'Day', week: 'Week', month: 'Month' };
   let signedIn = $state(false),
     live = $state(false),
     dirty = $state(false);
@@ -54,6 +54,14 @@
   const ranges = $derived({ day: range('day'), week: range('week'), month: range('month') });
   const days = $derived(ranges[period]);
   const selectedDay = $derived(ranges.day[0]);
+  let now = $state(new Date());
+  const today = $derived(iso(now));
+  $effect(() => {
+    const midnight = new Date(now);
+    midnight.setHours(24, 0, 0, 0);
+    const timer = setTimeout(() => (now = new Date()), midnight.getTime() - Date.now());
+    return () => clearTimeout(timer);
+  });
   const invalid = $derived(days.some((d) => d.invalid));
   function total(items: Day[]) {
     return items.some((d) => d.invalid)
@@ -211,7 +219,12 @@
       </div>
       <nav class="flex items-center gap-1.5">
         <h2 class="mr-auto leading-tight" id="range">{title(days, period)}</h2>
-        <Button variant="outline" class="h-10" onclick={() => load(new Date())}>Today</Button>
+        <Button
+          variant="outline"
+          class="h-10"
+          disabled={selectedDay.date === today}
+          onclick={() => load(new Date())}
+        >Today</Button>
         <Button
           variant="outline"
           size="icon"
@@ -254,7 +267,7 @@
             <Copy />Export
           </Button>
         </div>
-        {#if period !== 'day'}<Calendar {days} {anchor} open={(date) => load(date)} />{/if}
+        {#if period !== 'day'}<Calendar {days} {anchor} {today} open={(date) => load(date)} />{/if}
       </section>
       {#if message}<p role="alert">{message}</p>{/if}
       {#if period !== 'day'}
