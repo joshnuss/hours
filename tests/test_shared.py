@@ -1,7 +1,5 @@
-import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
-import importlib.util
 import os
 from pathlib import Path
 import secrets
@@ -111,89 +109,15 @@ class JournalTests(unittest.TestCase):
         watcher.send_signal(signal.SIGINT)
         self.assertEqual(watcher.wait(timeout=5), 130)
 
-    def test_mcp_rejects_unsafe_urls_without_echoing_them(self):
+    def test_login_rejects_unsafe_urls_without_echoing_them(self):
         for url in ('https://user:private@example.org', 'https://example.org?token=private',
                     'https://[private]', 'https://example.org\nprivate'):
-            result = subprocess.run([sys.executable, hours.__file__, 'mcp'], input='',
+            result = subprocess.run([sys.executable, hours.__file__, 'login'], input='',
                                     env=dict(os.environ, HOURS_URL=url), text=True, capture_output=True)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(result.stdout, '')
             self.assertIn('Set HOURS_URL', result.stderr)
             self.assertNotIn('private', result.stderr)
-
-    @unittest.skipUnless(importlib.util.find_spec('mcp'), 'requires the MCP extra')
-    def test_mcp_round_trip(self):
-        from mcp import ClientSession, StdioServerParameters
-        from mcp.client.stdio import stdio_client
-
-        async def exercise():
-            params = StdioServerParameters(command=sys.executable, args=[hours.__file__, 'mcp'],
-                                           env={k: os.environ[k] for k in ('HOURS_URL', 'XDG_CONFIG_HOME')})
-            log = tempfile.TemporaryFile(mode='w+')
-            self.addCleanup(log.close)
-            async with stdio_client(params, errlog=log) as streams, ClientSession(*streams) as session:
-                await session.initialize()
-                log.seek(0)
-                startup = log.read()
-                self.assertIn(self.client.url + '/mcp', startup)
-                self.assertIn('Waiting for a client on stdin. No HTTP listener started.', startup)
-                tools = {tool.name: tool for tool in (await session.list_tools()).tools}
-                uri = tools['hours_day'].meta['ui']['resourceUri']
-                resource = (await session.read_resource(uri)).contents[0]
-                self.assertEqual(resource.mimeType, 'text/html;profile=mcp-app')
-                self.assertIn('hours_range', resource.text)
-                self.assertNotIn('markdown', resource.text.lower())
-                self.assertEqual(set(tools), {'hours_day', 'hours_range', 'hours_add', 'hours_edit',
-                                              'hours_move', 'hours_remove'})
-                for tool in tools.values():
-                    self.assertTrue(tool.outputSchema.get('properties'))
-                    self.assertNotIn('markdown', str((tool.inputSchema, tool.outputSchema)).lower())
-                self.assertEqual(set(tools['hours_remove'].inputSchema['required']), {'date', 'revision', 'id'})
-                self.assertTrue(tools['hours_remove'].annotations.destructiveHint)
-
-                async def call(name, **args):
-                    result = await session.call_tool('hours_' + name, dict(date=self.date, **args))
-                    self.assertFalse(result.isError, result.content)
-                    self.assertNotIn('markdown', str(result.content))
-                    return result.structuredContent
-
-                day = await call('day')
-                self.assertEqual(day, dict(date=self.date, revision=0, entries=[], total=0, invalid=0))
-                first = await call('add', revision=0, activity='Lunch', duration='20m')
-                self.assertEqual(first['revision'], 1)
-                both = await call('add', revision=1, activity='Lunch', duration='20m')
-                a, b = both['entries']
-                self.assertNotEqual(a['id'], b['id'])
-                edited = await call('edit', revision=both['revision'], id=b['id'], activity='Review')
-                self.assertEqual([e['activity'] for e in edited['entries']], ['Lunch', 'Review'])
-                self.assertEqual(edited['total'], 40)
-                target = dict(revision=edited['revision'], id=edited['entries'][1]['id'])
-                moved = await call('move', **target, to=0)
-                self.assertEqual([e['activity'] for e in moved['entries']], ['Review', 'Lunch'])
-                for revision in (target['revision'], moved['revision']):
-                    for op, fields in [('edit', {'duration': '1h'}), ('remove', {})]:
-                        stale = await call(op, revision=revision, id=target['id'], **fields)
-                        self.assertEqual(stale, {**moved, 'conflict': True})
-                saved = await call('remove', revision=moved['revision'], id=moved['entries'][0]['id'])
-                self.assertFalse(saved.pop('conflict'))
-                self.assertEqual(saved, await call('day'))
-                period = await session.call_tool('hours_range', {'start': self.date, 'end': self.date})
-                self.assertEqual(period.structuredContent, {'days': [saved]})
-                self.assertNotIn(self.client.secret, resource.text)
-                invalid = await session.call_tool('hours_day', {'date': 'private-invalid-date'})
-                self.assertTrue(invalid.isError)
-            log.seek(0)
-            output = log.read()
-            self.assertRegex(output, r'hours_edit start (#\d+)\n\[mcp stdio\] hours_edit ok \d+ms \1')
-            self.assertIn('hours_edit conflict', output)
-            self.assertIn('hours_day error ValueError', output)
-            self.assertNotIn('Lunch', output)
-            self.assertNotIn('private-invalid-date', output)
-            self.assertNotIn(self.client.secret, output)
-
-        asyncio.run(exercise())
-        sync(self.a)
-        self.assertEqual((self.a / self.path).read_bytes(), b'- 20m Lunch\n')
 
     def test_sync_two_devices_and_stale_resolution(self):
         a, b = self.a / self.path, self.b / self.path

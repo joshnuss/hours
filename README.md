@@ -64,16 +64,6 @@ For ChatGPT, use the public HTTPS URL ending in `/mcp`. The Hours web server han
 
 For direct browser connections, add the assistant’s trusted origin to `HOURS_MCP_ORIGINS` on the server.
 
-Only local stdio requires the Python MCP package. From the repo root with Python 3.10+:
-
-```sh
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install '.[mcp]'
-```
-
-After `hours login`, configure your local assistant to launch `.venv/bin/hours` by absolute path with `mcp` as the argument and the same `HOURS_URL`. Running `hours mcp` by hand waits for protocol messages on stdin. It opens no port. The URL it prints belongs to the web server. Startup and tool logs go to stderr; stdout carries only MCP messages.
-
 ### Example prompts
 
 Once connected, ask your assistant:
@@ -89,7 +79,7 @@ The embedded Day, Week and Month views follow the assistant’s theme. Hours doe
 
 ### Activity tools
 
-Both transports use the same six tools. Update the server and local client together and refresh the tool list. Individual activity tools replace `hours_save`.
+The web server provides six structured tools. If your assistant still lists `hours_save`, refresh its tool list.
 
 - Read `hours_day(date)` or `hours_range(start, end)` with YYYY-MM-DD dates. Each day includes its revision, entries with IDs, activities, durations and minutes, and a total in minutes. A nonzero `invalid` marks the first line to correct on desktop before editing.
 - Pass the date and revision to every write. `hours_add` appends an activity and duration (for example, `45m`). `hours_edit` takes one ID and just the fields to change. `hours_move` takes one ID and a zero-based destination `to`. Only `hours_remove` deletes an activity, by ID.

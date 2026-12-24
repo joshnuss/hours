@@ -1,4 +1,4 @@
-"""HTTP client shared by the desktop journal and MCP tools."""
+"""HTTP client for desktop journal sync."""
 import datetime as dt
 import fcntl
 import hashlib

@@ -267,7 +267,6 @@ Usage:
   hours sync                Exchange Markdown with HOURS_URL
   hours sync --resolve DATE Publish a reviewed conflict (YYYY-MM-DD)
   hours watch               Keep Markdown in sync until Ctrl+C
-  hours mcp                 Start the local MCP bridge on stdio (no HTTP listener)
   hours export [day|week] [+-n] [--stdout]
                             Copy TSV (default: this week), or print it with --stdout
 
@@ -293,9 +292,6 @@ def main(argv=None):
         elif args == ['logout']:
             from hours_shared import logout
             logout()
-        elif args == ['mcp']:
-            from hours_shared.app import run
-            run()
         elif args == ['watch']:
             from hours_shared.watch import watch
             watch(data_dir())
