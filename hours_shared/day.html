@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hours journal</title>
+<style>
+  * {box-sizing:border-box}
+  body {margin:0; padding:22px; color:#183832; background:#fafaf6; font:15px system-ui}
+  header,footer {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap}
+  header {font-weight:650; color:#257260}
+  header span {display:flex; align-items:center; gap:8px}
+  h1 {font:normal 30px Georgia,serif; margin:22px 0 16px; letter-spacing:-.6px}
+  textarea,pre {border:1px solid #ccd7d0; border-radius:10px; width:100%; padding:14px; background:white;
+    color:inherit; font:14px/1.8 monospace; white-space:pre-wrap; overflow-wrap:anywhere}
+  textarea {display:block; resize:vertical; min-height:148px; outline-color:#257260}
+  button {font:600 14px system-ui; border:none; padding:11px 18px; border-radius:8px; color:white; background:#176550; cursor:pointer}
+  button:disabled {opacity:.55; cursor:default}
+  footer {margin-top:14px}
+  small,output {color:#546e65; font-size:13px; font-weight:400}
+  aside {color:#8b400e; margin-top:16px; font-size:14px}
+  pre {margin:8px 0; max-height:200px; overflow:auto}
+</style>
+<header><span><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="9"/><path d="M11 5v6l4 2"/></svg>Hours</span><small id="version"></small></header>
+<h1>Opening journal…</h1>
+<textarea aria-label="Day Markdown" placeholder="- 1h Project work" disabled></textarea>
+<aside hidden>Another device saved this version. Review it and merge any changes into your draft above.<pre></pre></aside>
+<footer><output aria-live="polite"></output><button disabled>Save day</button></footer>
+<script>
+const field = document.querySelector('textarea'), save = document.querySelector('button');
+const notice = document.querySelector('output'), conflict = document.querySelector('aside');
+let day, pending = false;
+function send(message) { parent.postMessage({jsonrpc:'2.0', ...message}, '*'); }
+function show(result) {
+  const next = result?.structuredContent;
+  if (!next?.date || result.isError) {
+    notice.textContent = 'Could not access journal. Try again.';
+    field.disabled = !day;
+    save.disabled = !day;
+    return;
+  }
+  day = next;
+  document.querySelector('h1').textContent = new Date(day.date+'T12:00:00').toLocaleDateString('en-US',
+    {weekday:'long', month:'long', day:'numeric', year:'numeric'});
+  document.querySelector('small').textContent = day.revision ? `Revision ${day.revision}` : 'New day';
+  conflict.hidden = !day.conflict;
+  if (day.conflict) document.querySelector('pre').textContent = day.markdown || '(empty day)';
+  else field.value = day.markdown;
+  field.disabled = false;
+  save.disabled = !day.conflict;
+  save.textContent = day.conflict ? 'Save merged day' : 'Save day';
+  notice.textContent = day.conflict ? 'Draft kept' : pending ? 'Saved' : 'Markdown';
+}
+field.oninput = () => { save.disabled = false; notice.textContent = 'Unsaved changes'; };
+let id = 1;
+save.onclick = () => {
+  pending = field.disabled = save.disabled = true;
+  notice.textContent = 'Saving…';
+  const markdown = day.markdown.includes('\r\n') ? field.value.replaceAll('\n','\r\n') : field.value;
+  send({id:++id, method:'tools/call', params:{name:'hours_save', arguments:{date:day.date, markdown, revision:day.revision}}});
+};
+addEventListener('message', ({source,data}) => {
+  if (source !== parent || data?.jsonrpc !== '2.0') return;
+  if (data.id === 1 && data.result) {
+    send({method:'ui/notifications/initialized',params:{}});
+    new ResizeObserver(() => send({method:'ui/notifications/size-changed',params:{height:document.body.offsetHeight}})).observe(document.body);
+  } else if (data.method === 'ui/notifications/tool-result' && !day) show(data.params);
+  else if (pending && !data.method && data.id === id) { show(data.result); pending = false; }
+});
+send({id, method:'ui/initialize', params:{appInfo:{name:'Hours',version:'0.1.0'},appCapabilities:{},protocolVersion:'2026-01-26'}});
+</script>
+</html>
