@@ -1,10 +1,13 @@
+import type { Change, RecordDay } from './server/activities';
+
 export type Period = 'day' | 'week' | 'month';
-export type RecordDay = { date: string; markdown: string; revision: number };
-export type Entry = { line: number; activity: string; duration: string; minutes: number };
-export type Day = ReturnType<typeof parseDay>;
+export type { Change, RecordDay };
+export type Entry = RecordDay['entries'][number];
+export type Day = RecordDay & { local: Date };
 
 export const iso = (day: Date) => day.toLocaleDateString('sv-SE');
-const offset = (day: Date, n: number) => new Date(day.getFullYear(), day.getMonth(), day.getDate() + n);
+const offset = (day: Date, n: number) =>
+  new Date(day.getFullYear(), day.getMonth(), day.getDate() + n);
 
 export function advance(day: Date, period: Period, step: number) {
   if (period !== 'month') return offset(day, step * (period === 'week' ? 7 : 1));
@@ -23,7 +26,11 @@ export function datesFor(day: Date, period: Period) {
 
 export function title(days: Day[], period: Period) {
   const first = days[0].local;
-  const format = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const format = new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
   switch (period) {
     case 'month':
       return first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
@@ -54,54 +61,11 @@ export function time(value: number, compact = false) {
   return [hours && `${hours}h`, rest && `${rest}m`].filter(Boolean).join(' ') || '0m';
 }
 
-export function parseDay(
-  local: Date,
-  record: RecordDay = { date: iso(local), markdown: '', revision: 0 },
-) {
-  const lines = record.markdown.split(/(?<=\n)|(?<=\r)(?!\n)/);
-  const entries: Entry[] = [];
-  let invalid = 0,
-    total = 0;
-  for (const [line, text] of lines.entries()) {
-    if (!text.trim() || text.trimStart().startsWith('#')) continue;
-    const parts = /^-\s+(\S+)\s+(.+)$/.exec(text.trim());
-    if (!parts || !Number.isFinite(minutes(parts[1]))) {
-      invalid = line + 1;
-      break;
-    }
-    const duration = parts[1];
-    entries.push({ line, duration, activity: parts[2], minutes: minutes(duration) });
-    total += minutes(duration);
-  }
-  return { ...record, local, entries, lines, invalid, total };
-}
-
-export function change(day: Day, entry: Entry | undefined, activity: string, duration: string) {
-  const content = `${duration} ${activity}`;
-  if (!entry) {
-    const nl = day.markdown.match(/\r\n|[\r\n]/)?.[0] ?? '\n';
-    const separator = day.markdown && !/[\r\n]$/.test(day.markdown) ? nl : '';
-    return `${day.markdown}${separator}- ${content}${nl}`;
-  }
-  const lines = [...day.lines];
-  lines[entry.line] = lines[entry.line].replace(
-    /^(\s*-\s+)\S+\s+(.+?)(\s*)$/,
-    (_, prefix, __, suffix) => prefix + content + suffix,
-  );
-  return lines.join('');
-}
-
-export function move(day: Day, from: number, to: number) {
-  const order = [...day.entries];
-  const [entry] = order.splice(from, 1);
-  order.splice(to, 0, entry);
-  const lines = [...day.lines];
-  // Keep each line ending in its original slot, including a missing final newline.
-  for (const [i, { line }] of day.entries.entries()) {
-    const content = day.lines[order[i].line].replace(/[\r\n]+$/, '');
-    lines[line] = lines[line].replace(/^[^\r\n]*/, () => content);
-  }
-  return lines.join('');
+export function localDay(local: Date, record?: RecordDay): Day {
+  return {
+    local,
+    ...(record ?? { date: iso(local), revision: 0, entries: [], invalid: 0, total: 0 }),
+  };
 }
 
 export function spreadsheet(days: Day[]) {

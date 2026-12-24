@@ -2,18 +2,15 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 import { assistantAuthorized, scope } from '#lib/server/oauth.js';
-import {
-  latestRevision,
-  onChange,
-  readDay,
-  readRange,
-  saveDay,
-  validDate,
-} from '#lib/server/journal.js';
+import { activities, applyChange, date, daySchema, inputs, range } from '#lib/server/activities.js';
 import editor from '../../../../hours_shared/day.html?raw';
 import type { RequestHandler } from './$types';
 
-const date = z.string().refine(validDate, 'Expected YYYY-MM-DD');
+const outputSchema = daySchema.extend({
+  conflict: z
+    .boolean()
+    .describe('If true, nothing changed. Review the returned day before retrying.'),
+});
 const uri = 'ui://hours/day.html';
 const mimeType = 'text/html;profile=mcp-app';
 
@@ -26,7 +23,7 @@ async function logged<T extends ReturnType<typeof reply> | { contents: unknown[]
   try {
     const result = await run();
     const data = 'structuredContent' in result ? result.structuredContent : undefined;
-    outcome = data?.conflict ? 'conflict' : data?.expired ? 'expired' : 'ok';
+    outcome = data?.conflict ? 'conflict' : 'ok';
     return result;
   } finally {
     console.error(`[mcp http] ${name} ${outcome} ${Math.round(performance.now() - started)}ms`);
@@ -42,12 +39,16 @@ function reply(structuredContent: Record<string, unknown>) {
 
 export const POST: RequestHandler = async ({ request, url }) => {
   if (!assistantAuthorized(request, `${url.origin}/mcp`))
-    return new Response(null, {
-      status: 401,
-      headers: {
-        'WWW-Authenticate': `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource/mcp", scope="${scope}"`,
+    // Some MCP hosts forward only the response body in the frame's error message.
+    return Response.json(
+      { error: 'Unauthorized' },
+      {
+        status: 401,
+        headers: {
+          'WWW-Authenticate': `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource/mcp", scope="${scope}"`,
+        },
       },
-    });
+    );
   if (request.method !== 'POST')
     return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   const server = new McpServer({ name: 'Hours', version: '1.0.0' });
@@ -59,77 +60,71 @@ export const POST: RequestHandler = async ({ request, url }) => {
   server.registerTool(
     'hours_day',
     {
-      description: 'Read a journal day with Markdown and revision.',
+      description: 'Read activities and revision for one day (YYYY-MM-DD).',
       inputSchema: { date },
+      outputSchema: daySchema,
+      annotations: { readOnlyHint: true },
       _meta: { ui: { resourceUri: uri } },
     },
-    ({ date }) => logged('hours_day', () => reply(readDay(date))),
+    ({ date }) => logged('hours_day', () => reply(activities(date))),
   );
   server.registerTool(
     'hours_range',
     {
       description: 'Read existing days in an inclusive date range.',
       inputSchema: { start: date, end: date },
+      outputSchema: { days: z.array(daySchema) },
+      annotations: { readOnlyHint: true },
     },
     ({ start, end }) =>
       logged('hours_range', () => {
         if (start > end) throw new Error('Start must precede or equal end');
-        return reply({ days: readRange(start, end) });
+        return reply(range(start, end));
       }),
   );
   server.registerTool(
-    'hours_save',
+    'hours_add',
     {
-      description:
-        'Replace the full Markdown using its read revision. On conflict, review both versions before retrying.',
-      inputSchema: {
-        date,
-        markdown: z.string().refine((s) => s.isWellFormed()),
-        revision: z.int().nonnegative(),
-      },
+      description: 'Append one activity. Use a duration like 45m or 1h30m.',
+      inputSchema: inputs.add,
+      outputSchema,
+      annotations: { destructiveHint: false },
     },
-    ({ date, markdown, revision }) =>
-      logged('hours_save', () => {
-        const result = saveDay(date, markdown, revision);
-        return reply(result.conflict ? { ...result.day, conflict: true } : result.day);
-      }),
+    (args) => logged('hours_add', () => reply(applyChange({ op: 'add', ...args }))),
   );
   server.registerTool(
-    'hours_watch',
+    'hours_edit',
     {
-      description: 'Wait for a journal change or heartbeat.',
-      inputSchema: { after: z.int() },
-      annotations: { readOnlyHint: true },
-      _meta: { ui: { visibility: ['app'] } },
+      description: 'Change activity, duration or both for one ID. Omitted fields stay unchanged.',
+      inputSchema: inputs.edit,
+      outputSchema,
     },
-    ({ after }) =>
-      logged('hours_watch', async () => {
-        // The cursor covers writes between successive host tool calls.
-        if (after === latestRevision() && !request.signal.aborted) {
-          await new Promise<void>((resolve) => {
-            function finish() {
-              unsubscribe();
-              clearTimeout(timer);
-              request.signal.removeEventListener('abort', finish);
-              resolve();
-            }
-            const unsubscribe = onChange(finish);
-            const timer = setTimeout(finish, 15000);
-            request.signal.addEventListener('abort', finish);
-          });
-        }
-        if (!assistantAuthorized(request, `${url.origin}/mcp`)) return reply({ expired: true });
-        return reply({ revision: latestRevision() });
-      }),
+    (args) => logged('hours_edit', () => reply(applyChange({ op: 'edit', ...args }))),
   );
-  // Keep ordinary responses JSON. The SDK closes the watch SSE stream on delivery.
-  const parsedBody = await request.json().catch(() => null);
-  const watch = parsedBody?.method === 'tools/call' && parsedBody.params?.name === 'hours_watch';
+  server.registerTool(
+    'hours_move',
+    {
+      description: 'Move one activity to a zero-based position in this day.',
+      inputSchema: inputs.move,
+      outputSchema,
+    },
+    (args) => logged('hours_move', () => reply(applyChange({ op: 'move', ...args }))),
+  );
+  server.registerTool(
+    'hours_remove',
+    {
+      description: 'Remove exactly one activity by ID.',
+      inputSchema: inputs.remove,
+      outputSchema,
+      annotations: { destructiveHint: true },
+    },
+    (args) => logged('hours_remove', () => reply(applyChange({ op: 'remove', ...args }))),
+  );
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
-    enableJsonResponse: !watch,
+    enableJsonResponse: true,
   });
   await server.connect(transport);
-  return transport.handleRequest(request, { parsedBody });
+  return transport.handleRequest(request);
 };
 export const GET = POST;

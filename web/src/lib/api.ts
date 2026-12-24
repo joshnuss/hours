@@ -1,9 +1,9 @@
-import { datesFor, iso, type RecordDay } from './journal';
+import { datesFor, iso, type Change, type RecordDay } from './journal';
 
 export class SessionExpired extends Error {}
 
-async function request(path: string, body?: Pick<RecordDay, 'markdown' | 'revision'>) {
-  const response = await fetch('/api/days' + path, {
+async function request(path: string, body?: object) {
+  const response = await fetch('/api/days/activities' + path, {
     method: body ? 'PUT' : 'GET',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -27,8 +27,8 @@ export async function read(date: Date): Promise<Record<string, RecordDay>> {
   return Object.fromEntries(data.days.map((record: RecordDay) => [record.date, record]));
 }
 
-export function write(day: RecordDay, markdown: string) {
-  return request('/' + day.date, { revision: day.revision, markdown });
+export function write({ date, revision }: RecordDay, change: Change) {
+  return request('', { date, revision, ...change });
 }
 
 export async function subscribe(

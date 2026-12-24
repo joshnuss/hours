@@ -250,11 +250,34 @@ async function exerciseMcp(origin, page, post, ceremony) {
       requestInit: { headers: { ...headers, ...browser } },
     }),
   );
-  const call = async (name, args) =>
-    (await client.callTool({ name, arguments: args })).structuredContent;
+  const tools = (await client.listTools()).tools;
+  assert.deepEqual(tools.map((t) => t.name).sort(), [
+    'hours_add',
+    'hours_day',
+    'hours_edit',
+    'hours_move',
+    'hours_range',
+    'hours_remove',
+  ]);
+  for (const tool of tools) {
+    assert.ok(tool.outputSchema.properties);
+    assert.doesNotMatch(JSON.stringify(tool), /markdown/i);
+  }
+  const remove = tools.find((t) => t.name === 'hours_remove');
+  assert.deepEqual(remove.inputSchema.required.sort(), ['date', 'id', 'revision']);
+  assert.equal(remove.annotations.destructiveHint, true);
+  const call = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.ok(!result.isError, JSON.stringify(result.content));
+    assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+    assert.doesNotMatch(JSON.stringify(result), /markdown|# Notes/i);
+    return result.structuredContent;
+  };
   const date = '2020-02-29';
   const day = await call('hours_day', { date });
-  assert.equal(day.markdown, '# Notes\r\n\r\n- 1h Café  \r\n');
+  assert.deepEqual(day.entries, [
+    { id: day.entries[0].id, activity: 'Café', duration: '1h', minutes: 60 },
+  ]);
   assert.equal((await call('hours_range', { start: date, end: '2023-12-31' })).days.length, 2);
   const html = (await client.readResource({ uri: 'ui://hours/day.html' })).contents[0].text;
   assert.ok(!html.includes(tokens.access_token));
@@ -262,7 +285,11 @@ async function exerciseMcp(origin, page, post, ceremony) {
   host.setDefaultTimeout(4000);
   await host.goto(`${origin}/api/auth/status`);
   await host.setContent('<body></body>');
-  await host.exposeFunction('tool', (params) => client.callTool(params));
+  const calls = [];
+  await host.exposeFunction('tool', (params) => {
+    calls.push(params);
+    return client.callTool(params);
+  });
   await host.evaluate(
     ({ html, day }) => {
       const frame = document.createElement('iframe');
@@ -290,12 +317,66 @@ async function exerciseMcp(origin, page, post, ceremony) {
   );
   const app = host.frameLocator('iframe');
   await app.getByText('Live', { exact: true }).waitFor();
+  const added = await call('hours_add', {
+    date,
+    revision: day.revision,
+    activity: 'Walk',
+    duration: '15m',
+  });
+  await app.getByText('Walk', { exact: true }).waitFor();
   await app.getByRole('button', { name: 'Edit Café' }).click();
   await app.locator('#activity').fill('Design');
   await app.locator('#save').click();
   await app.getByText('Design', { exact: true }).waitFor();
+  assert.deepEqual(calls.find((c) => c.name === 'hours_edit').arguments, {
+    date,
+    revision: added.revision,
+    id: added.entries[0].id,
+    activity: 'Design',
+    duration: '1h',
+  });
   const edited = await call('hours_day', { date });
-  assert.equal(edited.markdown, '# Notes\r\n\r\n- 1h Design  \r\n');
+  const desktop = async () => (await page.request.get(`${origin}/api/days/${date}`)).json();
+  assert.equal((await desktop()).markdown, '# Notes\r\n\r\n- 1h Design  \r\n- 15m Walk\r\n');
+  const target = { date, revision: edited.revision, id: edited.entries[0].id };
+  const moved = await call('hours_move', { ...target, to: 1 });
+  assert.deepEqual(
+    moved.entries.map((e) => e.activity),
+    ['Walk', 'Design'],
+  );
+  for (const revision of [edited.revision, moved.revision]) {
+    assert.deepEqual(await call('hours_edit', { ...target, revision, duration: '2h' }), {
+      ...moved,
+      conflict: true,
+    });
+    assert.deepEqual(await call('hours_remove', { ...target, revision }), {
+      ...moved,
+      conflict: true,
+    });
+  }
+  const current = { date, revision: moved.revision, id: moved.entries[1].id };
+  for (const fields of [
+    { entries: [] },
+    { activity: 'Bad\n- 1h Extra' },
+    { duration: 'bad' },
+    { activity: 'New', op: 'remove' },
+  ]) {
+    const result = await client.callTool({
+      name: 'hours_edit',
+      arguments: { ...current, ...fields },
+    });
+    assert.equal(result.isError, true);
+  }
+  const shortened = await call('hours_edit', { ...current, duration: '30m' });
+  assert.equal(shortened.total, 45);
+  assert.equal((await desktop()).markdown, '# Notes\r\n\r\n- 15m Walk\r\n- 30m Design  \r\n');
+  const removed = await call('hours_remove', {
+    date,
+    revision: shortened.revision,
+    id: shortened.entries[0].id,
+  });
+  assert.equal(removed.conflict, false);
+  await app.getByText('Walk', { exact: true }).waitFor({ state: 'hidden' });
   await app.getByRole('button', { name: 'Edit Design' }).click();
   await app.locator('#activity').fill('My draft');
   const update = (revision, markdown) =>
@@ -303,12 +384,17 @@ async function exerciseMcp(origin, page, post, ceremony) {
       headers: { origin },
       data: { revision, markdown },
     });
-  const saved = await (await update(edited.revision, '- 10m Meet')).json();
+  const saved = await (await update(removed.revision, '- 10m Meet')).json();
   await app.getByText('Meet', { exact: true }).waitFor();
   assert.equal(await app.locator('#activity').inputValue(), 'My draft');
   assert.ok(await app.locator('#save').isDisabled());
   assert.equal(await app.locator('#week-total').innerText(), '10m');
-  assert.deepEqual(await call('hours_save', day), { ...saved, conflict: true });
+  const latest = await call('hours_day', { date });
+  assert.equal(latest.entries[0].activity, 'Meet');
+  assert.deepEqual(await call('hours_edit', { ...target, activity: 'Stale' }), {
+    ...latest,
+    conflict: true,
+  });
   assert.deepEqual(await (await page.request.get(`${origin}/api/days/${date}`)).json(), saved);
   const refresh = (refresh_token) => token({ grant_type: 'refresh_token', refresh_token });
   const rotated = await (await refresh(tokens.refresh_token)).json();

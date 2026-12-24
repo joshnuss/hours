@@ -129,32 +129,51 @@ class JournalTests(unittest.TestCase):
                 uri = tools['hours_day'].meta['ui']['resourceUri']
                 resource = (await session.read_resource(uri)).contents[0]
                 self.assertEqual(resource.mimeType, 'text/html;profile=mcp-app')
-                self.assertIn('hours_save', resource.text)
-                day = (await session.call_tool('hours_day', {'date': self.date})).structuredContent
-                self.assertEqual(day['revision'], 0)
-                day['markdown'] = '- 20m Lunch'
-                result = await session.call_tool('hours_save', day)
-                saved = result.structuredContent
-                self.assertEqual(saved['revision'], 1)
-                day['markdown'] = 'stale'
-                stale = await session.call_tool('hours_save', day)
-                self.assertEqual(stale.structuredContent, dict(conflict=True, **saved))
+                self.assertIn('hours_range', resource.text)
+                self.assertNotIn('markdown', resource.text.lower())
+                self.assertEqual(set(tools), {'hours_day', 'hours_range', 'hours_add', 'hours_edit',
+                                              'hours_move', 'hours_remove'})
+                for tool in tools.values():
+                    self.assertTrue(tool.outputSchema.get('properties'))
+                    self.assertNotIn('markdown', str((tool.inputSchema, tool.outputSchema)).lower())
+                self.assertEqual(set(tools['hours_remove'].inputSchema['required']), {'date', 'revision', 'id'})
+                self.assertTrue(tools['hours_remove'].annotations.destructiveHint)
+
+                async def call(name, **args):
+                    result = await session.call_tool('hours_' + name, dict(date=self.date, **args))
+                    self.assertFalse(result.isError, result.content)
+                    self.assertNotIn('markdown', str(result.content))
+                    return result.structuredContent
+
+                day = await call('day')
+                self.assertEqual(day, dict(date=self.date, revision=0, entries=[], total=0, invalid=0))
+                first = await call('add', revision=0, activity='Lunch', duration='20m')
+                self.assertEqual(first['revision'], 1)
+                both = await call('add', revision=1, activity='Lunch', duration='20m')
+                a, b = both['entries']
+                self.assertNotEqual(a['id'], b['id'])
+                edited = await call('edit', revision=both['revision'], id=b['id'], activity='Review')
+                self.assertEqual([e['activity'] for e in edited['entries']], ['Lunch', 'Review'])
+                self.assertEqual(edited['total'], 40)
+                target = dict(revision=edited['revision'], id=edited['entries'][1]['id'])
+                moved = await call('move', **target, to=0)
+                self.assertEqual([e['activity'] for e in moved['entries']], ['Review', 'Lunch'])
+                for revision in (target['revision'], moved['revision']):
+                    for op, fields in [('edit', {'duration': '1h'}), ('remove', {})]:
+                        stale = await call(op, revision=revision, id=target['id'], **fields)
+                        self.assertEqual(stale, {**moved, 'conflict': True})
+                saved = await call('remove', revision=moved['revision'], id=moved['entries'][0]['id'])
+                self.assertFalse(saved.pop('conflict'))
+                self.assertEqual(saved, await call('day'))
                 period = await session.call_tool('hours_range', {'start': self.date, 'end': self.date})
                 self.assertEqual(period.structuredContent, {'days': [saved]})
                 self.assertNotIn(self.client.secret, resource.text)
-                watch = asyncio.create_task(session.call_tool('hours_watch', {'after': 1}))
-                await asyncio.sleep(0.25)
-                self.assertFalse(watch.done())
-                other = self.client.save('2026-12-24', '- 1h Call', 0)
-                event = await asyncio.wait_for(watch, 3)
-                self.assertEqual(event.structuredContent, {'revision': other['revision']})
                 invalid = await session.call_tool('hours_day', {'date': 'private-invalid-date'})
                 self.assertTrue(invalid.isError)
             log.seek(0)
             output = log.read()
-            self.assertRegex(output, r'\[mcp stdio\] hours_save ok \d+ms')
-            self.assertIn('hours_save conflict', output)
-            self.assertIn('hours_watch ok', output)
+            self.assertRegex(output, r'\[mcp stdio\] hours_edit ok \d+ms')
+            self.assertIn('hours_edit conflict', output)
             self.assertIn('hours_day error', output)
             self.assertNotIn('Lunch', output)
             self.assertNotIn('private-invalid-date', output)
@@ -162,7 +181,7 @@ class JournalTests(unittest.TestCase):
 
         asyncio.run(exercise())
         sync(self.a)
-        self.assertEqual((self.a / self.path).read_text(), '- 20m Lunch')
+        self.assertEqual((self.a / self.path).read_bytes(), b'- 20m Lunch\n')
 
     def test_sync_two_devices_and_stale_resolution(self):
         a, b = self.a / self.path, self.b / self.path
