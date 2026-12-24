@@ -16,6 +16,23 @@ import type { RequestHandler } from './$types';
 const date = z.string().refine(validDate, 'Expected YYYY-MM-DD');
 const uri = 'ui://hours/day.html';
 const mimeType = 'text/html;profile=mcp-app';
+
+async function logged<T extends ReturnType<typeof reply> | { contents: unknown[] }>(
+  name: string,
+  run: () => T | Promise<T>,
+) {
+  const started = performance.now();
+  let outcome = 'error';
+  try {
+    const result = await run();
+    const data = 'structuredContent' in result ? result.structuredContent : undefined;
+    outcome = data?.conflict ? 'conflict' : data?.expired ? 'expired' : 'ok';
+    return result;
+  } finally {
+    console.error(`[mcp http] ${name} ${outcome} ${Math.round(performance.now() - started)}ms`);
+  }
+}
+
 function reply(structuredContent: Record<string, unknown>) {
   return {
     structuredContent,
@@ -34,9 +51,11 @@ export const POST: RequestHandler = async ({ request, url }) => {
   if (request.method !== 'POST')
     return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   const server = new McpServer({ name: 'Hours', version: '1.0.0' });
-  server.registerResource('Day editor', uri, { mimeType }, async () => ({
-    contents: [{ uri, mimeType, text: editor }],
-  }));
+  server.registerResource('Day editor', uri, { mimeType }, () =>
+    logged('journal', () => ({
+      contents: [{ uri, mimeType, text: editor }],
+    })),
+  );
   server.registerTool(
     'hours_day',
     {
@@ -44,7 +63,7 @@ export const POST: RequestHandler = async ({ request, url }) => {
       inputSchema: { date },
       _meta: { ui: { resourceUri: uri } },
     },
-    async ({ date }) => reply(readDay(date)),
+    ({ date }) => logged('hours_day', () => reply(readDay(date))),
   );
   server.registerTool(
     'hours_range',
@@ -52,10 +71,11 @@ export const POST: RequestHandler = async ({ request, url }) => {
       description: 'Read existing days in an inclusive date range.',
       inputSchema: { start: date, end: date },
     },
-    async ({ start, end }) => {
-      if (start > end) throw new Error('Start must precede or equal end');
-      return reply({ days: readRange(start, end) });
-    },
+    ({ start, end }) =>
+      logged('hours_range', () => {
+        if (start > end) throw new Error('Start must precede or equal end');
+        return reply({ days: readRange(start, end) });
+      }),
   );
   server.registerTool(
     'hours_save',
@@ -68,10 +88,11 @@ export const POST: RequestHandler = async ({ request, url }) => {
         revision: z.int().nonnegative(),
       },
     },
-    async ({ date, markdown, revision }) => {
-      const result = saveDay(date, markdown, revision);
-      return reply(result.conflict ? { ...result.day, conflict: true } : result.day);
-    },
+    ({ date, markdown, revision }) =>
+      logged('hours_save', () => {
+        const result = saveDay(date, markdown, revision);
+        return reply(result.conflict ? { ...result.day, conflict: true } : result.day);
+      }),
   );
   server.registerTool(
     'hours_watch',
@@ -81,24 +102,25 @@ export const POST: RequestHandler = async ({ request, url }) => {
       annotations: { readOnlyHint: true },
       _meta: { ui: { visibility: ['app'] } },
     },
-    async ({ after }) => {
-      // The cursor covers writes between successive host tool calls.
-      if (after === latestRevision() && !request.signal.aborted) {
-        await new Promise<void>((resolve) => {
-          function finish() {
-            unsubscribe();
-            clearTimeout(timer);
-            request.signal.removeEventListener('abort', finish);
-            resolve();
-          }
-          const unsubscribe = onChange(finish);
-          const timer = setTimeout(finish, 15000);
-          request.signal.addEventListener('abort', finish);
-        });
-      }
-      if (!assistantAuthorized(request, `${url.origin}/mcp`)) return reply({ expired: true });
-      return reply({ revision: latestRevision() });
-    },
+    ({ after }) =>
+      logged('hours_watch', async () => {
+        // The cursor covers writes between successive host tool calls.
+        if (after === latestRevision() && !request.signal.aborted) {
+          await new Promise<void>((resolve) => {
+            function finish() {
+              unsubscribe();
+              clearTimeout(timer);
+              request.signal.removeEventListener('abort', finish);
+              resolve();
+            }
+            const unsubscribe = onChange(finish);
+            const timer = setTimeout(finish, 15000);
+            request.signal.addEventListener('abort', finish);
+          });
+        }
+        if (!assistantAuthorized(request, `${url.origin}/mcp`)) return reply({ expired: true });
+        return reply({ revision: latestRevision() });
+      }),
   );
   // Keep ordinary responses JSON. The SDK closes the watch SSE stream on delivery.
   const parsedBody = await request.json().catch(() => null);
