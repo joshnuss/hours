@@ -1,11 +1,14 @@
 """MCP Apps bridge. Credentials stay in the stdio process."""
 from pathlib import Path
+import sys
 
-from . import Client, Conflict, check_date
+from . import Client, Conflict, check_date, origin
 
 
 def run():
+    print(f'Hours MCP URL: {origin()}/mcp', file=sys.stderr, flush=True)
     try:
+        import httpx
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
         raise ValueError('Install the MCP extra with pip install ".[mcp]" on Python 3.10+.') from exc
@@ -36,4 +39,23 @@ def run():
         except Conflict as exc:
             return dict(conflict=True, **exc.day)
 
+    @server.tool(meta={'ui': {'visibility': ['app']}}, annotations={'readOnlyHint': True})
+    async def hours_watch(after: int) -> dict[str, object]:
+        """Wait for a journal change or heartbeat without exposing the device login."""
+        headers = {'Authorization': 'Bearer ' + client.secret, 'Accept': 'text/event-stream'}
+        async with httpx.AsyncClient(timeout=25) as http:
+            async with http.stream('GET', client.url + '/api/events?cursor=1', headers=headers) as response:
+                if response.status_code == 401:
+                    return {'expired': True}
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if line.startswith('id: '):
+                        revision = int(line[4:])
+                        if revision != after:
+                            return {'revision': revision}
+                    if line == ': heartbeat':
+                        return {'revision': after}
+                return {'expired': True}
+
+    print('Running Hours on stdio.', file=sys.stderr, flush=True)
     server.run()

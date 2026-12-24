@@ -15,10 +15,15 @@ async function request(path: string, body?: Pick<RecordDay, 'markdown' | 'revisi
   return { data, conflict: response.status === 409 };
 }
 
-export async function read(date: Date): Promise<Record<string, RecordDay>> {
+export function bounds(date: Date) {
   // Include the entire selected week even when it crosses a month boundary.
   const dates = [...datesFor(date, 'month'), ...datesFor(date, 'week')].map(iso).sort();
-  const { data } = await request(`?from=${dates[0]}&to=${dates.at(-1)}`);
+  return { start: dates[0], end: dates.at(-1)! };
+}
+
+export async function read(date: Date): Promise<Record<string, RecordDay>> {
+  const { start, end } = bounds(date);
+  const { data } = await request(`?from=${start}&to=${end}`);
   return Object.fromEntries(data.days.map((record: RecordDay) => [record.date, record]));
 }
 

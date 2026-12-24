@@ -256,17 +256,68 @@ async function exerciseMcp(origin, page, post, ceremony) {
   const day = await call('hours_day', { date });
   assert.equal(day.markdown, '# Notes\r\n\r\n- 1h Café  \r\n');
   assert.equal((await call('hours_range', { start: date, end: '2023-12-31' })).days.length, 2);
-  assert.match(
-    (await client.readResource({ uri: 'ui://hours/day.html' })).contents[0].text,
-    /Save day/,
+  const html = (await client.readResource({ uri: 'ui://hours/day.html' })).contents[0].text;
+  assert.ok(!html.includes(tokens.access_token));
+  const host = await page.context().browser().newPage();
+  host.setDefaultTimeout(4000);
+  await host.goto(`${origin}/api/auth/status`);
+  await host.setContent('<body></body>');
+  await host.exposeFunction('tool', (params) => client.callTool(params));
+  await host.evaluate(
+    ({ html, day }) => {
+      const frame = document.createElement('iframe');
+      frame.sandbox = 'allow-scripts';
+      frame.width = '600';
+      frame.height = '900';
+      addEventListener('message', async ({ source, data: { id, method, params } }) => {
+        if (source !== frame.contentWindow) return;
+        const send = (message) => source.postMessage({ jsonrpc: '2.0', ...message }, '*');
+        if (method === 'ui/initialize') send({ id, result: {} });
+        if (method === 'ui/notifications/initialized')
+          send({ method: 'ui/notifications/tool-result', params: { structuredContent: day } });
+        if (method === 'tools/call') {
+          try {
+            send({ id, result: await window.tool(params) });
+          } catch (error) {
+            send({ id, error: { message: error.message } });
+          }
+        }
+      });
+      frame.srcdoc = html;
+      document.body.append(frame);
+    },
+    { html, day },
   );
-  const saved = await call('hours_save', { ...day, markdown: '- 10m Meet' });
+  const app = host.frameLocator('iframe');
+  await app.getByText('Live', { exact: true }).waitFor();
+  await app.getByRole('button', { name: 'Edit Café' }).click();
+  await app.locator('#activity').fill('Design');
+  await app.locator('#save').click();
+  await app.getByText('Design', { exact: true }).waitFor();
+  const edited = await call('hours_day', { date });
+  assert.equal(edited.markdown, '# Notes\r\n\r\n- 1h Design  \r\n');
+  await app.getByRole('button', { name: 'Edit Design' }).click();
+  await app.locator('#activity').fill('My draft');
+  const update = (revision, markdown) =>
+    page.request.put(`${origin}/api/days/${date}`, {
+      headers: { origin },
+      data: { revision, markdown },
+    });
+  const saved = await (await update(edited.revision, '- 10m Meet')).json();
+  await app.getByText('Meet', { exact: true }).waitFor();
+  assert.equal(await app.locator('#activity').inputValue(), 'My draft');
+  assert.ok(await app.locator('#save').isDisabled());
+  assert.equal(await app.locator('#week-total').innerText(), '10m');
   assert.deepEqual(await call('hours_save', day), { ...saved, conflict: true });
   assert.deepEqual(await (await page.request.get(`${origin}/api/days/${date}`)).json(), saved);
-  await client.close();
   const refresh = (refresh_token) => token({ grant_type: 'refresh_token', refresh_token });
   const rotated = await (await refresh(tokens.refresh_token)).json();
   assert.ok(rotated.access_token);
+  await update(saved.revision, '- 30m Private');
+  await app.locator('main').waitFor({ state: 'hidden' });
+  assert.doesNotMatch(await app.locator('body').innerText(), /Private/);
+  await host.close();
+  await client.close();
   assert.equal((await fetch(serverUrl, { headers })).status, 401);
   const list = async () =>
     (await (await page.request.get(`${origin}/api/auth/assistants`)).json()).assistants;

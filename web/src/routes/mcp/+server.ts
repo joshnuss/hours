@@ -2,7 +2,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 import { assistantAuthorized, scope } from '#lib/server/oauth.js';
-import { readDay, readRange, saveDay, validDate } from '#lib/server/journal.js';
+import {
+  latestRevision,
+  onChange,
+  readDay,
+  readRange,
+  saveDay,
+  validDate,
+} from '#lib/server/journal.js';
 import editor from '../../../../hours_shared/day.html?raw';
 import type { RequestHandler } from './$types';
 
@@ -66,15 +73,41 @@ export const POST: RequestHandler = async ({ request, url }) => {
       return reply(result.conflict ? { ...result.day, conflict: true } : result.day);
     },
   );
+  server.registerTool(
+    'hours_watch',
+    {
+      description: 'Wait for a journal change or heartbeat.',
+      inputSchema: { after: z.int() },
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { visibility: ['app'] } },
+    },
+    async ({ after }) => {
+      // The cursor covers writes between successive host tool calls.
+      if (after === latestRevision() && !request.signal.aborted) {
+        await new Promise<void>((resolve) => {
+          function finish() {
+            unsubscribe();
+            clearTimeout(timer);
+            request.signal.removeEventListener('abort', finish);
+            resolve();
+          }
+          const unsubscribe = onChange(finish);
+          const timer = setTimeout(finish, 15000);
+          request.signal.addEventListener('abort', finish);
+        });
+      }
+      if (!assistantAuthorized(request, `${url.origin}/mcp`)) return reply({ expired: true });
+      return reply({ revision: latestRevision() });
+    },
+  );
+  // Keep ordinary responses JSON. The SDK closes the watch SSE stream on delivery.
+  const parsedBody = await request.json().catch(() => null);
+  const watch = parsedBody?.method === 'tools/call' && parsedBody.params?.name === 'hours_watch';
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
-    enableJsonResponse: true,
+    enableJsonResponse: !watch,
   });
   await server.connect(transport);
-  try {
-    return await transport.handleRequest(request);
-  } finally {
-    await server.close();
-  }
+  return transport.handleRequest(request, { parsedBody });
 };
 export const GET = POST;

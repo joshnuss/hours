@@ -119,8 +119,12 @@ class JournalTests(unittest.TestCase):
         async def exercise():
             params = StdioServerParameters(command=sys.executable, args=[hours.__file__, 'mcp'],
                                            env={k: os.environ[k] for k in ('HOURS_URL', 'XDG_CONFIG_HOME')})
-            async with stdio_client(params) as streams, ClientSession(*streams) as session:
+            log = tempfile.TemporaryFile(mode='w+')
+            self.addCleanup(log.close)
+            async with stdio_client(params, errlog=log) as streams, ClientSession(*streams) as session:
                 await session.initialize()
+                log.seek(0)
+                self.assertIn(self.client.url + '/mcp', log.read())
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
                 uri = tools['hours_day'].meta['ui']['resourceUri']
                 resource = (await session.read_resource(uri)).contents[0]
@@ -137,6 +141,13 @@ class JournalTests(unittest.TestCase):
                 self.assertEqual(stale.structuredContent, dict(conflict=True, **saved))
                 period = await session.call_tool('hours_range', {'start': self.date, 'end': self.date})
                 self.assertEqual(period.structuredContent, {'days': [saved]})
+                self.assertNotIn(self.client.secret, resource.text)
+                watch = asyncio.create_task(session.call_tool('hours_watch', {'after': 1}))
+                await asyncio.sleep(0.25)
+                self.assertFalse(watch.done())
+                other = self.client.save('2026-12-24', '- 1h Call', 0)
+                event = await asyncio.wait_for(watch, 3)
+                self.assertEqual(event.structuredContent, {'revision': other['revision']})
 
         asyncio.run(exercise())
         sync(self.a)
