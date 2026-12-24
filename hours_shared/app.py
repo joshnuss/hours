@@ -1,7 +1,6 @@
-"""MCP Apps bridge. Credentials stay in the stdio process."""
+"""Activity tools for the stdio MCP server."""
 from functools import wraps
 from itertools import count
-from pathlib import Path
 import sys
 from time import monotonic
 
@@ -44,13 +43,7 @@ def run():
 
     server = FastMCP('Hours', log_level='WARNING')
     client = Client()
-    uri = 'ui://hours/day.html'
     NonNegativeInt = conint(strict=True, ge=0)
-
-    @server.resource(uri, mime_type='text/html;profile=mcp-app')
-    @logged
-    def journal() -> str:
-        return Path(__file__).with_name('day.html').read_text(encoding='utf-8')
 
     class Entry(TypedDict):
         id: str
@@ -71,7 +64,7 @@ def run():
     class WriteResult(Day):
         conflict: bool
 
-    @server.tool(meta={'ui': {'resourceUri': uri}}, annotations={'readOnlyHint': True})
+    @server.tool(annotations={'readOnlyHint': True})
     @logged
     def hours_day(date: str) -> Day:
         """Read activities and revision for one day (YYYY-MM-DD). IDs change on every write."""
