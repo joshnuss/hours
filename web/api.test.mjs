@@ -34,6 +34,10 @@ test('passkey registration, session and device approval', { timeout: 30000 }, as
   const ceremony = async (action, data) => {
     const options = await post(`${action}/options`, data);
     assert.equal(options.status(), 200, await options.text());
+    const publicKey = await options.json();
+    if (action === 'login') {
+      assert.deepEqual(publicKey.allowCredentials, [{ id: registration.id, type: 'public-key' }]);
+    }
     return page.evaluate(
       async ({ action, options }) => {
         const credential =
@@ -46,7 +50,7 @@ test('passkey registration, session and device approval', { timeout: 30000 }, as
               });
         return credential.toJSON();
       },
-      { action, options: await options.json() },
+      { action, options: publicKey },
     );
   };
   const setupCode = process.env.HOURS_SETUP_CODE;
@@ -55,7 +59,10 @@ test('passkey registration, session and device approval', { timeout: 30000 }, as
   process.env.HOURS_SETUP_CODE = setupCode;
   assert.equal((await post('register/options', { setupCode: 'wrong' })).status(), 403);
   assert.equal((await post('device/start', { name: 'Laptop' })).status(), 409);
+  // A password manager can save a passkey before the browser finishes setup.
+  const abandoned = await ceremony('register', { setupCode });
   const registration = await ceremony('register', { setupCode });
+  assert.notEqual(abandoned.id, registration.id);
   assert.equal((await post('register/verify', { response: registration })).status(), 200);
   assert.equal((await post('register/options', { setupCode })).status(), 409);
   const cookie = (await page.context().cookies()).find((c) => c.name === 'hours_session');

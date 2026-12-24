@@ -37,7 +37,11 @@ export async function options({ url, cookies }: RequestEvent, purpose: string) {
           userName: 'Journal owner',
           authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
         })
-      : await generateAuthenticationOptions({ rpID, userVerification: 'required' });
+      : await generateAuthenticationOptions({
+          rpID,
+          userVerification: 'required',
+          allowCredentials: [{ id: owner()!.id }],
+        });
   for (const [key, item] of challenges) if (item.expires <= Date.now()) challenges.delete(key);
   if (challenges.size >= 256) return;
   const id = secret();
