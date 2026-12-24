@@ -47,10 +47,12 @@ Open [localhost:8765](http://localhost:8765) **instead of the `127.0.0.1` addres
 ```sh
 export HOURS_URL=http://localhost:8765  # or your HTTPS URL
 hours login    # match the browser code to your terminal, then approve
-hours sync     # upload local Markdown and download missing days
+hours watch    # sync automatically until Ctrl+C
 ```
 
-The first sync includes **all dated files** in `~/hours`. Sync before and after editing. For conflicts, compare both copies, edit your local file, then run `hours sync --resolve YYYY-MM-DD`.
+The first sync includes **all dated files** in `~/hours`. Leave `hours watch` running to sync local saves and changes from other devices. It retries after outages. For a one-time sync, run `hours sync` instead.
+
+For conflicts, compare both copies, edit your local file, then run `hours sync --resolve YYYY-MM-DD` in another terminal. Other days keep syncing.
 
 ## MCP
 
