@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { Settings, Copy, Check } from '@lucide/svelte';
+  import { Menu, LogOut, Copy, Check } from '@lucide/svelte';
   import { Button } from './components/ui/button/index.js';
   import Sheet from './Sheet.svelte';
   import Confirm from './Confirm.svelte';
   import { auth } from './passkey';
 
   type Connection = { id: string; name: string; createdAt: number; redirectUri?: string };
+  let { busy, signOut }: { busy: boolean; signOut: () => void } = $props();
   let sheet: Sheet, confirmation: Confirm;
   let devices = $state<Connection[]>(),
     assistants = $state<Connection[]>();
@@ -78,11 +79,12 @@
 <Button
   variant="ghost"
   aria-label="Settings"
+  aria-haspopup="dialog"
   title="Settings"
   class="size-11 text-muted-foreground"
   onclick={show}
 >
-  <Settings />
+  <Menu class="size-5" />
 </Button>
 <Sheet bind:this={sheet} title="Settings">
   <section class="space-y-2">
@@ -122,5 +124,18 @@
   {:else if !message}
     <p role="status">Loading connections…</p>
   {/if}
+  <div class="border-t pt-4">
+    <Button
+      variant="outline"
+      class="h-11 w-full"
+      disabled={busy}
+      onclick={() => {
+        sheet.close();
+        signOut();
+      }}
+    >
+      <LogOut />Sign out
+    </Button>
+  </div>
 </Sheet>
 <Confirm bind:this={confirmation} />

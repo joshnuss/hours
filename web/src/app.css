@@ -1,5 +1,7 @@
 @import 'tailwindcss';
 
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
 @font-face {
   font-family: 'Geist Variable';
   src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?inline') format('woff2');
@@ -22,11 +24,29 @@
 }
 
 @layer base {
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --color-background: #23252a;
+    --color-foreground: #f5f5f6;
+    --color-primary: #9dc2ff;
+    --color-primary-foreground: #112344;
+    --color-muted: #34373e;
+    --color-muted-foreground: #b8bdc7;
+    --color-input: #535964;
+    --color-border: #40444c;
+    --color-destructive: #ff9999;
+    --color-blue-50: #243754;
+    --color-blue-100: #293f60;
+    --color-blue-300: #638cca;
+    --color-stone-50: #2b2e34;
+    --color-stone-100: #383d46;
+    --color-stone-200: #30343b;
+  }
   * {
     @apply border-border;
   }
   body {
-    @apply bg-[#f8f7f4] font-sans text-foreground antialiased;
+    @apply bg-[#f8f7f4] font-sans text-foreground antialiased dark:bg-[#17191d];
   }
   main {
     @apply tabular-nums;
@@ -50,7 +70,7 @@
 
 @layer components {
   .panel {
-    @apply rounded-2xl border bg-white shadow-xs;
+    @apply rounded-2xl border bg-background shadow-xs;
   }
   .eyebrow {
     @apply text-muted-foreground text-sm font-medium;

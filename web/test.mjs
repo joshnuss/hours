@@ -45,6 +45,18 @@ test('live calendar totals and draft-safe edits against the Hours server', async
   await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true });
   await button('Create passkey');
   await page.getByText('Live', { exact: true }).waitFor();
+  assert.equal(await page.locator('#duration').getAttribute('placeholder'), 'Hours');
+  const today = page.getByRole('button', { name: 'Today' });
+  assert.ok(await today.isDisabled());
+  await button('Previous day');
+  await page.getByText('Wed, Dec 30, 2026', { exact: true }).waitFor();
+  await button('Today');
+  await page.getByText('Thu, Dec 31, 2026', { exact: true }).waitFor();
+  assert.ok(await today.isDisabled());
+  assert.equal(await page.getByRole('button', { name: 'Sign out' }).count(), 0);
+  await button('Settings');
+  await page.getByText(/No connected devices/).waitFor();
+  assert.equal(await page.getByRole('dialog').getByRole('button').last().innerText(), 'Sign out');
   await button('Sign out');
   await page.getByText('Sign in with passkey').waitFor();
   assert.equal((await page.request.get(url)).status(), 401);
@@ -80,7 +92,6 @@ test('live calendar totals and draft-safe edits against the Hours server', async
     .tap();
   await page.getByText(/No connected devices/).waitFor();
   assert.equal((await cliRead()).status(), 401);
-  await button('Close');
   await t.test('approve, use and disconnect a remote assistant', async () => {
     await button('Sign out');
     await page.getByText('Sign in with passkey').waitFor();
@@ -221,18 +232,20 @@ test('live calendar totals and draft-safe edits against the Hours server', async
   await page.waitForSelector('#empty');
   assert.equal((await read()).markdown, '');
   await page.fill('#activity', 'Draft');
-  await button('Weekly');
+  await button('Week');
   await page.getByRole('dialog', { name: 'Discard changes?' }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.inputValue('#activity'), 'Draft');
-  await button('Weekly');
+  await button('Week');
   await button('Discard');
   await page.waitForSelector('#days.week');
+  assert.ok(await today.isDisabled());
   await update('- 45m Review');
   await page.locator('#total').filter({ hasText: '2h 45m' }).waitFor();
   assert.deepEqual(await totals(), ['45m', '2h 45m', '3h 45m']);
   await button('Fri, Jan 1, 2:00');
   await page.getByRole('button', { name: 'Edit Launch' }).waitFor();
+  assert.ok(await today.isEnabled());
   assert.equal(
     await page.locator('#days.week [aria-pressed=true]').getAttribute('aria-label'),
     'Fri, Jan 1, 2:00',
@@ -244,13 +257,21 @@ test('live calendar totals and draft-safe edits against the Hours server', async
   await page.locator('#total').filter({ hasText: '1h 15m' }).waitFor();
   assert.deepEqual(await totals(), ['30m', '1h 15m', '30m']);
   await button('Thu, Dec 31, 0:45');
-  await button('Monthly');
+  await button('Month');
   await page.getByText('December 2026', { exact: true }).waitFor();
+  assert.ok(await today.isDisabled());
   await update('- 2h Release');
   await page.locator('#total').filter({ hasText: '5h' }).waitFor();
   assert.deepEqual(await totals(), ['2h', '2h 30m', '5h']);
+  const widths = await page.locator('#days.month button [aria-hidden] > span').evaluateAll((bars) =>
+    bars.map((bar) => bar.getBoundingClientRect().width),
+  );
+  assert.equal(widths.length, 31);
+  assert.equal(widths[1], 0);
+  assert.ok(widths[0] > 0 && Math.abs(widths[30] / widths[0] - 2 / 3) < 0.01);
   await button('Tue, Dec 1, 3:00');
   await page.getByRole('button', { name: 'Edit Reports' }).waitFor();
+  assert.ok(await today.isEnabled());
   assert.equal(await page.innerText('#range'), 'December 2026');
   assert.deepEqual(await totals(), ['3h', '3h', '5h']);
   await button('Next month');

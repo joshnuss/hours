@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { WebAuthnAbortService } from '@simplewebauthn/browser';
-  import { LogOut, Fingerprint } from '@lucide/svelte';
+  import { Fingerprint } from '@lucide/svelte';
   import Dashboard from '#lib/Dashboard.svelte';
   import * as journal from '#lib/api.js';
   import Settings from '#lib/Settings.svelte';
@@ -43,16 +43,7 @@
 
 <Dashboard bind:this={dashboard} {journal} bind:busy bind:message>
   {#snippet account()}
-    <Settings />
-    <Button
-      variant="ghost"
-      aria-label="Sign out"
-      class="h-11 text-muted-foreground"
-      disabled={busy}
-      onclick={() => dashboard.signOut(() => auth('logout', {}))}
-    >
-      <LogOut /><span class="hidden min-[375px]:inline">Sign out</span>
-    </Button>
+    <Settings {busy} signOut={() => dashboard.signOut(() => auth('logout', {}))} />
   {/snippet}
   {#snippet login()}
     <form

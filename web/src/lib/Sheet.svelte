@@ -19,7 +19,7 @@
   aria-labelledby={id}
   {onclose}
   closedby="any"
-  class="mx-auto mt-auto mb-0 max-h-[90dvh] w-full max-w-none space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl bg-white px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-foreground shadow-xl backdrop:bg-black/35 sm:m-auto sm:max-w-md sm:rounded-2xl sm:px-6"
+  class="mx-auto mt-auto mb-0 max-h-[90dvh] w-full max-w-none space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl bg-background px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-foreground shadow-xl backdrop:bg-black/35 sm:m-auto sm:max-w-md sm:rounded-2xl sm:px-6"
 >
   <div class="flex items-center justify-between gap-3">
     <h2 id={id}>{title}</h2>

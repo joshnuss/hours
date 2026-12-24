@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from '@iconify/svelte';
-  import reorder from '@iconify-icons/mdi/reorder-horizontal';
+  import reorder from '@iconify-icons/mdi/swap-vertical';
   import { ArrowDown, ArrowUp, Trash2, GripVertical, Check } from '@lucide/svelte';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
@@ -163,7 +163,7 @@
           bind:value={activity}
           required
           placeholder="What did you do?"
-          class="h-11 bg-white"
+          class="h-11 bg-background"
         />
       </label>
       <label>
@@ -171,8 +171,8 @@
           id="duration"
           bind:value={duration}
           required
-          placeholder="time:"
-          class="h-11 bg-white"
+          placeholder="Hours"
+          class="h-11 bg-background"
           autocapitalize="off"
         />
       </label>
