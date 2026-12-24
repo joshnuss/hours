@@ -31,7 +31,7 @@ Each day lives in `~/hours/YYYY/MM/DD.md`:
 
 ## Web
 
-For phone access, set up HTTPS and run `export ORIGIN=https://hours.example.org` with your exact browser origin (include any custom port, no trailing slash) **before starting Hours**.
+Hours defaults to [localhost:8765](http://localhost:8765). For phone access, configure [Tailscale Serve](#private-https-with-tailscale-serve) or another HTTPS proxy **before creating your passkey**. Set `ORIGIN` to the exact browser origin, including any nonstandard port, with no trailing slash.
 
 From the repo root with Node.js 24+:
 
@@ -42,7 +42,20 @@ echo "$code"
 HOURS_SETUP_CODE="$code" npm --prefix web start
 ```
 
-Open [localhost:8765](http://localhost:8765) **instead of the `127.0.0.1` address in the terminal**, or open your configured HTTPS URL. Paste the code and create a passkey. **Keep the passkey, discard the code.** Next time, just run `npm --prefix web start`.
+Follow the **Open Hours** URL in the terminal. Paste the code and create a passkey. **Keep the passkey, discard the code.** Next time, run `npm --prefix web start` with the same `ORIGIN`.
+
+### Private HTTPS with Tailscale Serve
+
+Connect the server and your devices to the same tailnet. On the server, run this before the Web commands above. Follow any prompt to enable HTTPS, then use the hostname Serve prints in place of the example:
+
+```sh
+tailscale serve --bg http://127.0.0.1:8765
+export ORIGIN=https://hours.example.ts.net
+```
+
+Open `https://hours.example.ts.net` even on the server. A passkey created on localhost won’t work on the Tailscale hostname. On each CLI device, use `export HOURS_URL=https://hours.example.ts.net` instead of the localhost line below.
+
+An assistant can use `https://hours.example.ts.net/mcp` only if its MCP client can reach your tailnet. Signing in from a connected browser doesn’t give a hosted assistant like ChatGPT access to your private network.
 
 ## Sync
 
