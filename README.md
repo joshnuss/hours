@@ -7,6 +7,8 @@ git clone https://github.com/joshnuss/hours.git ~/hours
 cd ~/hours
 ```
 
+If you use asdf, run `asdf install` from the repo root to install the Python and Node.js versions pinned in `.tool-versions`. This requires the `python` and `nodejs` plugins.
+
 ## CLI
 
 With Python 3.9+, add `export PATH="$HOME/hours:$PATH"` to `~/.bashrc` or `~/.zshrc` and open a new terminal.
@@ -60,4 +62,24 @@ Copy **Settings → MCP server URL** into your assistant as a Streamable HTTP co
 
 For direct browser connections, add the assistant’s trusted origin to `HOURS_MCP_ORIGINS` on the server.
 
-For local stdio, run `pip install '.[mcp]'` in a Python 3.10+ virtual environment. After `hours login`, start `hours mcp` with the same `HOURS_URL`.
+Only local stdio requires the Python MCP package. From the repo root with Python 3.10+:
+
+```sh
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install '.[mcp]'
+```
+
+After `hours login`, start `hours mcp` with the same `HOURS_URL`. If your assistant launches Hours directly, use the absolute path to `.venv/bin/hours` with `mcp` as the argument.
+
+### Example prompts
+
+Once connected, ask your assistant:
+
+- “Log 45 minutes of code review for Acme today.”
+- “Change today’s Acme code review from 45 minutes to an hour.”
+- “What did I work on yesterday, and how much time did I log?”
+- “Make a timesheet for last week with one row per day and a weekly total.”
+- “Group this month’s hours by client. List activities without a clear client separately.”
+
+If your assistant supports MCP Apps, try “Open today’s journal in the Hours editor.”
