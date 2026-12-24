@@ -268,15 +268,24 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
   const remove = tools.find((t) => t.name === 'hours_remove');
   assert.deepEqual(remove.inputSchema.required.sort(), ['date', 'id', 'revision']);
   assert.equal(remove.annotations.destructiveHint, true);
-  const call = async (name, args, summary) => {
+  const call = async (name, args, action) => {
     const result = await client.callTool({ name, arguments: args });
     assert.ok(!result.isError, JSON.stringify(result.content));
     assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
     assert.doesNotMatch(JSON.stringify(result), /markdown|# Notes/i);
-    assert.equal(result._meta?.summary, summary);
-    if (summary) {
+    if (action) {
       await show(result);
-      await app.getByText(summary, { exact: true }).waitFor();
+      await app.getByText(action, { exact: true }).waitFor();
+      const amounts = await app.locator('tbody td:last-child, tfoot td').evaluateAll((cells) =>
+        cells.map((cell) => {
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          return range.getBoundingClientRect().right;
+        }),
+      );
+      assert.equal(amounts[0], amounts[1]);
+    } else {
+      assert.equal(result._meta?.modification, undefined);
     }
     return result.structuredContent;
   };
@@ -340,7 +349,11 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
     );
   await range('2020-02-28', '2020-02-28');
   await app.getByText('No activities logged.').waitFor();
-  assert.equal(await app.locator('caption').innerText(), 'Feb 28, 2020');
+  assert.equal(await app.locator('caption').innerText(), 'Friday, Feb 28, 2020');
+  assert.equal(await app.locator('tfoot td').innerText(), '0m');
+  await range('2020-02-26', '2020-02-28');
+  await app.getByText('Date', { exact: true }).waitFor();
+  assert.equal(await app.locator('tbody td').innerText(), 'No activities logged.');
   assert.equal(await app.locator('tfoot td').innerText(), '0m');
   await range(date, date);
   await app.getByText('Café').waitFor();
@@ -349,6 +362,7 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
   await app.getByText('Date', { exact: true }).waitFor();
   assert.match(await app.locator('caption').innerText(), /Feb 28.*Mar 1, 2020/);
   assert.equal(await app.locator('tbody tr').count(), 1);
+  assert.equal(await app.locator('tbody td').first().innerText(), 'Saturday, Feb 29, 2020');
   assert.doesNotMatch(await app.locator('table').innerText(), /Café/);
   const added = await call(
     'hours_add',
@@ -358,10 +372,10 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
       activity: 'Walk',
       duration: '15m',
     },
-    'Added Walk · 15m',
+    'Added',
   );
-  assert.equal(await app.locator('strong').innerText(), '1h 15m total');
-  assert.equal(await app.locator('table').count(), 0);
+  assert.deepEqual(await app.locator('tbody td').allInnerTexts(), ['Walk', '+15m']);
+  assert.equal(await app.locator('tfoot td').innerText(), '1h 15m');
   await host.evaluate(() => {
     document
       .querySelector('iframe')
@@ -385,13 +399,16 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
       activity: 'Design',
       duration: '1h',
     },
-    'Edited Café → Design · 1h 00m',
+    'Edited',
   );
+  assert.equal(await app.locator('del').innerText(), 'Café');
+  assert.match(await app.locator('tbody').innerText(), /Design/);
   const desktop = async () => (await page.request.get(`${origin}/api/days/${date}`)).json();
   assert.equal((await desktop()).markdown, '# Notes\r\n\r\n- 1h Design  \r\n- 15m Walk\r\n');
   const target = { date, revision: edited.revision, id: edited.entries[0].id };
-  const moved = await call('hours_move', { ...target, to: 1 }, 'Moved Design · #1 → #2');
-  assert.equal(await app.locator('strong').innerText(), '1h 15m total');
+  const moved = await call('hours_move', { ...target, to: 1 }, 'Moved');
+  assert.deepEqual(await app.locator('tbody td').allInnerTexts(), ['Design #1 → #2', '1h 00m']);
+  assert.equal(await app.locator('tfoot td').innerText(), '1h 15m');
   assert.deepEqual(
     moved.entries.map((e) => e.activity),
     ['Walk', 'Design'],
@@ -422,9 +439,11 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
   const shortened = await call(
     'hours_edit',
     { ...current, duration: '30m' },
-    'Edited Design · 1h 00m → 30m',
+    'Edited',
   );
-  assert.equal(await app.locator('strong').innerText(), '45m total');
+  assert.equal(await app.locator('del').innerText(), '1h 00m');
+  assert.equal(await app.locator('tbody td').last().innerText(), '1h 00m\n30m');
+  assert.equal(await app.locator('tfoot td').innerText(), '45m');
   assert.equal(shortened.total, 45);
   assert.equal((await desktop()).markdown, '# Notes\r\n\r\n- 15m Walk\r\n- 30m Design  \r\n');
   const removed = await call(
@@ -434,9 +453,10 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
       revision: shortened.revision,
       id: shortened.entries[0].id,
     },
-    'Removed Walk · 15m',
+    'Removed',
   );
-  assert.equal(await app.locator('strong').innerText(), '30m total');
+  assert.deepEqual(await app.locator('del').allInnerTexts(), ['Walk', '15m']);
+  assert.equal(await app.locator('tfoot td').innerText(), '30m');
   assert.equal(removed.conflict, false);
   const update = (revision, markdown) =>
     page.request.put(`${origin}/api/days/${date}`, {
