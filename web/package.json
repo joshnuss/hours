@@ -12,9 +12,9 @@
 		"dev": "npm run build:mcp && vite dev",
 		"build:mcp": "node build-mcp.mjs",
 		"build": "npm run build:mcp && vite build",
-		"start": "HOST=${HOST:-127.0.0.1} PORT=${PORT:-8765} ORIGIN=${ORIGIN:-http://localhost:${PORT:-8765}} BODY_SIZE_LIMIT=4M node build",
+		"start": "node start.mjs",
 		"prepare": "svelte-kit sync",
-		"test": "node --test api.test.mjs test.mjs",
+		"test": "node --test api.test.mjs start.test.mjs test.mjs",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
 	},
 	"devDependencies": {
