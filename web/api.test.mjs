@@ -158,12 +158,12 @@ test('passkey registration, session and device approval', { timeout: 30000 }, as
     const date = name.slice(0, -3).replaceAll('/', '-');
     assert.equal((await (await page.request.get(`${api}/days/${date}`)).json()).markdown, text);
   }
-  await t.test('remote assistant reads imported days and saves with revision checks', async () => {
-    await exerciseMcp(origin, page, post, ceremony);
+  await t.test('remote assistant reads imported days and saves with revision checks', async (t) => {
+    await exerciseMcp(t, origin, page, post, ceremony);
   });
 });
 
-async function exerciseMcp(origin, page, post, ceremony) {
+async function exerciseMcp(t, origin, page, post, ceremony) {
   const serverUrl = new URL(`${origin}/mcp`);
   const challenge = await page.request.get(serverUrl.href);
   assert.equal(challenge.status(), 401);
@@ -240,6 +240,7 @@ async function exerciseMcp(origin, page, post, ceremony) {
   assert.equal((await redeem(authorizationCode, verifier)).status, 400);
   const headers = { Authorization: `Bearer ${tokens.access_token}` };
   assert.equal((await fetch(`${origin}/api/days`, { headers })).status, 401);
+  const errors = t.mock.method(console, 'error');
   assert.equal(
     (await fetch(serverUrl, { headers: { ...headers, origin: 'https://other.example' } })).status,
     403,
@@ -405,6 +406,18 @@ async function exerciseMcp(origin, page, post, ceremony) {
   await host.close();
   await client.close();
   assert.equal((await fetch(serverUrl, { headers })).status, 401);
+  const logs = errors.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+  errors.mock.restore();
+  assert.match(logs, /HTTP 403/);
+  assert.match(logs, /HTTP 401/);
+  assert.match(logs, /\[mcp http\] #\d+ initialize/);
+  assert.match(logs, /tool error/);
+  assert.match(logs, /hours_edit conflict/);
+  const request = logs.match(/\[mcp http\] (#\d+) hours_day start/)[1];
+  const trace = logs.split('\n').filter((line) => line.includes(`${request} `)).join('\n');
+  assert.match(trace, /POST start.*tools\/call.*hours_day start.*hours_day ok \d+ms.*HTTP 200 \d+ms/s);
+  assert.ok(!logs.includes(tokens.access_token));
+  assert.doesNotMatch(logs, /Café|Design|Private|2020-02-29/);
   const list = async () =>
     (await (await page.request.get(`${origin}/api/auth/assistants`)).json()).assistants;
   assert.equal((await list()).length, 1);

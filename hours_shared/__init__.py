@@ -11,7 +11,6 @@ import tempfile
 import time
 import webbrowser
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -23,10 +22,8 @@ def check_date(value):
 
 def origin():
     value = os.getenv('HOURS_URL', '').rstrip('/')
-    url = urlsplit(value)
-    if (not url.hostname or url.username is not None or url.path or url.query or url.fragment
-            or not re.fullmatch(r'[\w.\-]+(?::\d+)?', url.netloc, re.ASCII)
-            or not (url.scheme == 'https' or (url.scheme == 'http' and url.hostname == 'localhost'))):
+    # Validate the exact text we print. URL parsers can strip controls or echo malformed input.
+    if not re.fullmatch(r'(?:https://[\w.\-]+|http://localhost)(?::\d+)?', value, re.ASCII | re.I):
         raise ValueError('Set HOURS_URL to an HTTPS origin or http://localhost:8765.')
     return value
 

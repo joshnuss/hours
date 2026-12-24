@@ -1,30 +1,40 @@
 """MCP Apps bridge. Credentials stay in the stdio process."""
 from functools import wraps
+from itertools import count
 from pathlib import Path
 import sys
 from time import monotonic
 
 from . import Client, Conflict, check_date, origin
 
+calls = count(1)
+
 
 def logged(handler):
     @wraps(handler)
     def call(*args, **kwargs):
+        call_id = next(calls)
+        print(f'[mcp stdio] {handler.__name__} start #{call_id}', file=sys.stderr, flush=True)
         started = monotonic()
         outcome = 'error'
         try:
             result = handler(*args, **kwargs)
             outcome = 'conflict' if isinstance(result, dict) and result.get('conflict') else 'ok'
             return result
+        except Exception as exc:
+            outcome = f'error {type(exc).__name__}'
+            raise
         finally:
             elapsed = (monotonic() - started) * 1000
-            print(f'[mcp stdio] {handler.__name__} {outcome} {elapsed:.0f}ms', file=sys.stderr, flush=True)
+            print(f'[mcp stdio] {handler.__name__} {outcome} {elapsed:.0f}ms #{call_id}',
+                  file=sys.stderr, flush=True)
 
     return call
 
 
 def run():
-    print(f'Hours MCP URL: {origin()}/mcp', file=sys.stderr, flush=True)
+    print(f'[mcp stdio] Web server MCP URL: {origin()}/mcp (HTTP requests log on the web server)',
+          file=sys.stderr, flush=True)
     try:
         from mcp.server.fastmcp import FastMCP
         from pydantic import StrictStr, conint
@@ -106,5 +116,6 @@ def run():
         """Remove exactly one activity by ID. Review the returned day on conflict."""
         return write('remove', date, revision, id=id)
 
-    print('Running Hours on stdio.', file=sys.stderr, flush=True)
+    print('[mcp stdio] Ready. Waiting for a client on stdin. No HTTP listener started.',
+          file=sys.stderr, flush=True)
     server.run()

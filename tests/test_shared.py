@@ -111,6 +111,16 @@ class JournalTests(unittest.TestCase):
         watcher.send_signal(signal.SIGINT)
         self.assertEqual(watcher.wait(timeout=5), 130)
 
+    def test_mcp_rejects_unsafe_urls_without_echoing_them(self):
+        for url in ('https://user:private@example.org', 'https://example.org?token=private',
+                    'https://[private]', 'https://example.org\nprivate'):
+            result = subprocess.run([sys.executable, hours.__file__, 'mcp'], input='',
+                                    env=dict(os.environ, HOURS_URL=url), text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, '')
+            self.assertIn('Set HOURS_URL', result.stderr)
+            self.assertNotIn('private', result.stderr)
+
     @unittest.skipUnless(importlib.util.find_spec('mcp'), 'requires the MCP extra')
     def test_mcp_round_trip(self):
         from mcp import ClientSession, StdioServerParameters
@@ -124,7 +134,9 @@ class JournalTests(unittest.TestCase):
             async with stdio_client(params, errlog=log) as streams, ClientSession(*streams) as session:
                 await session.initialize()
                 log.seek(0)
-                self.assertIn(self.client.url + '/mcp', log.read())
+                startup = log.read()
+                self.assertIn(self.client.url + '/mcp', startup)
+                self.assertIn('Waiting for a client on stdin. No HTTP listener started.', startup)
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
                 uri = tools['hours_day'].meta['ui']['resourceUri']
                 resource = (await session.read_resource(uri)).contents[0]
@@ -172,9 +184,9 @@ class JournalTests(unittest.TestCase):
                 self.assertTrue(invalid.isError)
             log.seek(0)
             output = log.read()
-            self.assertRegex(output, r'\[mcp stdio\] hours_edit ok \d+ms')
+            self.assertRegex(output, r'hours_edit start (#\d+)\n\[mcp stdio\] hours_edit ok \d+ms \1')
             self.assertIn('hours_edit conflict', output)
-            self.assertIn('hours_day error', output)
+            self.assertIn('hours_day error ValueError', output)
             self.assertNotIn('Lunch', output)
             self.assertNotIn('private-invalid-date', output)
             self.assertNotIn(self.client.secret, output)

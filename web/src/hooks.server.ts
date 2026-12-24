@@ -2,7 +2,29 @@ import { authorized } from '#lib/server/auth.js';
 import { json } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
 
-export const handle: Handle = async ({ event, resolve }) => {
+let requestNumber = 0;
+
+export const handle: Handle = async (input) => {
+  const { event } = input;
+  if (event.route.id !== '/mcp') return authorize(input);
+
+  const id = ++requestNumber;
+  const started = performance.now();
+  const log = (message: string) => console.error(`[mcp http] #${id} ${message}`);
+  event.locals.mcpLog = log;
+  log(`${event.request.method} start`);
+  let outcome = 'error';
+  try {
+    const response = await authorize(input);
+    outcome = `HTTP ${response.status}`;
+    return response;
+  } finally {
+    if (event.request.signal.aborted) outcome = 'aborted';
+    log(`${outcome} ${Math.round(performance.now() - started)}ms`);
+  }
+};
+
+const authorize: Handle = async ({ event, resolve }) => {
   const { request, url } = event;
   const origin = request.headers.get('origin');
   const route = event.route.id ?? '';

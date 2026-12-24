@@ -267,7 +267,7 @@ Usage:
   hours sync                Exchange Markdown with HOURS_URL
   hours sync --resolve DATE Publish a reviewed conflict (YYYY-MM-DD)
   hours watch               Keep Markdown in sync until Ctrl+C
-  hours mcp                 Start the optional MCP server on stdio
+  hours mcp                 Start the local MCP bridge on stdio (no HTTP listener)
   hours export [day|week] [+-n] [--stdout]
                             Copy TSV (default: this week), or print it with --stdout
 

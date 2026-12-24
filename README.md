@@ -60,6 +60,8 @@ For conflicts, compare both copies, edit your local file, then run `hours sync -
 
 Copy **Settings → MCP server URL** into your assistant as a Streamable HTTP connection. Check the callback URL before approving full journal access with your passkey. Revoke access in Settings.
 
+For ChatGPT, use the public HTTPS URL ending in `/mcp`. The Hours web server handles these requests. Watch its stderr (`npm --prefix web start` or your hosting logs) for `[mcp http]`. Match lines by request number. A start with no finish shows where work is pending. A 401 can be part of OAuth discovery. If no start appears, check the URL and reverse proxy first.
+
 For direct browser connections, add the assistant’s trusted origin to `HOURS_MCP_ORIGINS` on the server.
 
 Only local stdio requires the Python MCP package. From the repo root with Python 3.10+:
@@ -70,7 +72,7 @@ source .venv/bin/activate
 python -m pip install '.[mcp]'
 ```
 
-After `hours login`, start `hours mcp` with the same `HOURS_URL`. If your assistant launches Hours directly, use the absolute path to `.venv/bin/hours` with `mcp` as the argument.
+After `hours login`, configure your local assistant to launch `.venv/bin/hours` by absolute path with `mcp` as the argument and the same `HOURS_URL`. Running `hours mcp` by hand waits for protocol messages on stdin. It opens no port. The URL it prints belongs to the web server. Startup and tool logs go to stderr; stdout carries only MCP messages.
 
 ### Example prompts
 
