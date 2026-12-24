@@ -41,7 +41,7 @@ export PATH="$HOME/hours:$PATH"
 source "$HOME/hours/completions/hours"
 ```
 
-## Shared journal API
+## Web app and shared journal API
 
 The optional SvelteKit server stores whole Markdown days in SQLite. It never scans or edits your desktop files. To try it with Node.js 24 or later, run these commands from the repository root:
 
@@ -49,10 +49,11 @@ The optional SvelteKit server stores whole Markdown days in SQLite. It never sca
 npm --prefix web ci
 npm --prefix web run check
 npm --prefix web run build
-npm --prefix web test
 export HOURS_TOKEN="$(openssl rand -hex 32)"
 npm --prefix web start
 ```
+
+Open the server in a browser and sign in with the token. It stays in this tab until you sign out or close it. Tap an activity to edit it or open a day from Weekly or Monthly. The browser refreshes after saves and reconnects. For development, `npm --prefix web run dev` runs the UI and API together. After building, run `npm --prefix web test` with Playwright Chromium installed or `CHROME_PATH` set to a Chrome executable.
 
 The server listens on `127.0.0.1:8765` by default (`HOST` and `PORT`). For other devices, use an HTTPS reverse proxy with response buffering disabled for `/api/events`. Use one server process so all subscribers receive live updates. Keep a stable random `HOURS_TOKEN` private: anyone with it can read and edit the entire journal. Back up `HOURS_DB` (default `~/.local/share/hours/journal.sqlite3`), which retains all revisions.
 

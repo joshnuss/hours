@@ -2,22 +2,39 @@
 	"name": "hours-web",
 	"private": true,
 	"type": "module",
-	"engines": { "node": ">=24" },
-	"imports": { "#lib/*": "./src/lib/*" },
+	"engines": {
+		"node": ">=24"
+	},
+	"imports": {
+		"#lib/*": "./src/lib/*"
+	},
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build",
 		"start": "HOST=${HOST:-127.0.0.1} PORT=${PORT:-8765} BODY_SIZE_LIMIT=4M node build",
 		"prepare": "svelte-kit sync",
-		"test": "node --test api.test.mjs",
-		"check": "svelte-kit sync && tsc --noEmit"
+		"test": "node --test api.test.mjs test.mjs",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
 	},
 	"devDependencies": {
+		"@fontsource-variable/geist": "^5.3.1",
+		"@iconify-icons/mdi": "^2.0.0",
+		"@iconify/svelte": "^5.2.5",
+		"@lucide/svelte": "^1.96.0",
 		"@sveltejs/adapter-node": "^6.0.8",
 		"@sveltejs/kit": "^3.2.0",
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
+		"@tailwindcss/vite": "^4.3.5",
 		"@types/node": "^24.19.5",
+		"clsx": "^2.1.1",
+		"playwright": "^1.66.1",
+		"prettier": "^3.10.3",
+		"prettier-plugin-svelte": "^4.2.0",
 		"svelte": "^5.57.3",
+		"svelte-check": "^4.8.2",
+		"tailwind-merge": "^3.7.3",
+		"tailwind-variants": "^4.2.0",
+		"tailwindcss": "^4.3.5",
 		"typescript": "^6.0.3",
 		"vite": "^8.3.8"
 	}

@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { chromium, devices } from 'playwright';
+import { startJournal } from './fixture.mjs';
+
+test('live calendar totals and draft-safe edits against the Hours server', async (t) => {
+  const origin = await startJournal(t);
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ ...devices['Pixel 5'], timezoneId: 'America/Toronto' });
+  page.setDefaultTimeout(6000);
+  await page.clock.setFixedTime(new Date('2027-01-01T02:00:00Z'));
+  const headers = { Authorization: 'Bearer fixture' };
+  const url = `${origin}/api/days/2026-12-31`;
+  const read = async () => (await page.request.get(url, { headers })).json();
+  async function update(markdown) {
+    const { revision } = await read();
+    const result = await page.request.put(url, { headers, data: { markdown, revision } });
+    assert.equal(result.status(), 200);
+  }
+  const button = (name) => page.getByRole('button', { name, exact: true }).tap();
+  assert.equal((await page.request.get(`${origin}/api/events`, { timeout: 2000 })).status(), 401);
+  await update('# Work\r\n- 1h Planning');
+  for (const [date, markdown] of [
+    ['2026-12-01', '- 3h Reports'],
+    ['2027-01-01', '- 2h Launch'],
+  ]) {
+    const response = await page.request.put(`${origin}/api/days/${date}`, {
+      headers,
+      data: { markdown, revision: 0 },
+    });
+    assert.equal(response.status(), 200);
+  }
+  await page.goto(origin);
+  await page.fill('#token', 'fixture');
+  await page.tap('#login button');
+  await page.getByText('Live', { exact: true }).waitFor();
+  await button('Edit Planning');
+  await page.fill('#activity', 'My draft');
+  await update('# Work\r\n- 30m Updated');
+  await page.getByText(/Another device/).waitFor();
+  assert.equal(await page.inputValue('#activity'), 'My draft');
+  assert.ok(await page.isDisabled('#save'));
+  await button('Keep as new activity');
+  await button('Add');
+  await page.locator('#total').filter({ hasText: '1h 30m' }).waitFor();
+  const totals = () => page.locator('[role=group] button span').allTextContents();
+  assert.deepEqual(await totals(), ['1h 30m', '3h 30m', '4h 30m']);
+  const controls = page.locator('tbody [aria-label^="Move"], tbody [aria-label^="Drag"]');
+  assert.equal(await controls.count(), 0);
+  await page.locator('tbody tr:first-child td:nth-child(2)').tap({ force: true });
+  assert.equal(await page.inputValue('#activity'), 'Updated');
+  await button('Cancel');
+  await button('Reorder');
+  await button('Move up My draft');
+  await page.locator('tbody tr:first-child').getByText('My draft').waitFor();
+  assert.equal((await read()).markdown, '# Work\r\n- 1h My draft\r\n- 30m Updated\r\n');
+  await update('- 1h First\r\n# Notes\r\n- 30m Second\r\n- 15m Third');
+  const handle = (name) => page.getByRole('button', { name: `Drag ${name}` });
+  await handle('Third').waitFor();
+  await handle('First').dragTo(handle('Third'));
+  await page.locator('tbody tr:last-child').getByText('First').waitFor();
+  assert.equal((await read()).markdown, '- 30m Second\r\n# Notes\r\n- 15m Third\r\n- 1h First');
+  await button('Done');
+  assert.equal(await controls.count(), 0);
+  await page.getByText('Third', { exact: true }).click();
+  assert.equal(await page.inputValue('#duration'), '15m');
+  await button('Cancel');
+  await button('Weekly');
+  await page.waitForSelector('#days.week');
+  await update('- 45m Review');
+  await page.locator('#total').filter({ hasText: '2h 45m' }).waitFor();
+  assert.deepEqual(await totals(), ['45m', '2h 45m', '3h 45m']);
+  await button('Monthly');
+  await page.getByText('December 2026').waitFor();
+  await update('- 2h Release');
+  await page.locator('#total').filter({ hasText: '5h' }).waitFor();
+  assert.deepEqual(await totals(), ['2h', '4h', '5h']);
+  await button('Next month');
+  await page.getByText('January 2027').waitFor();
+  assert.equal(await page.innerText('#total'), '2h');
+  await button('Next month');
+  await page.getByText('February 2027').waitFor();
+  assert.equal(await page.locator('#days button').count(), 28);
+  await page.locator('#days button').last().tap();
+  await page.getByText('No time logged for this day.').waitFor();
+  assert.doesNotMatch(await page.innerText('body'), /Markdown/);
+});

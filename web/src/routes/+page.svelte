@@ -1,0 +1,284 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { Clock3, ChevronLeft, ChevronRight, Copy, LogOut } from '@lucide/svelte';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import Daily from '#lib/Daily.svelte';
+  import Calendar from '#lib/Calendar.svelte';
+  import {
+    advance,
+    datesFor,
+    iso,
+    parseDay,
+    spreadsheet,
+    time,
+    title,
+    type Day,
+    type RecordDay,
+    type Period,
+  } from '#lib/journal.js';
+  import { read, write, subscribe } from '#lib/api.js';
+
+  const periods = ['day', 'week', 'month'] as const;
+  const labels = { day: 'Daily', week: 'Weekly', month: 'Monthly' };
+  let token = $state(''),
+    signedIn = $state(false),
+    busy = $state(false),
+    live = $state(false),
+    dirty = $state(false);
+  let records = $state.raw<Record<string, RecordDay>>({}),
+    anchor = $state(new Date()),
+    period = $state<Period>('day');
+  let message = $state(''),
+    copyStatus = $state(''),
+    fallback = $state('');
+  let dialog = $state<HTMLDialogElement>();
+  function range(option: Period) {
+    return datesFor(anchor, option).map((date) => parseDay(date, records[iso(date)]));
+  }
+  const ranges = $derived({ day: range('day'), week: range('week'), month: range('month') });
+  const days = $derived(ranges[period]);
+  const invalid = $derived(days.some((d) => d.invalid));
+  function total(items: Day[]) {
+    return items.some((d) => d.invalid)
+      ? 'Check times'
+      : time(items.reduce((sum, d) => sum + d.total, 0));
+  }
+  let operation: Promise<void> | undefined;
+
+  onMount(() => {
+    token = sessionStorage.hoursToken || '';
+    if (token) load(new Date());
+  });
+
+  $effect(() => {
+    if (!signedIn) return;
+    const controller = new AbortController();
+    subscribe(
+      token,
+      controller.signal,
+      async () => {
+        // A save or navigation can start while the background request is in flight.
+        // Re-read the new selection instead of applying an older snapshot.
+        while (!controller.signal.aborted) {
+          const before = operation;
+          await before;
+          if (controller.signal.aborted) return;
+          const latest = await read(token, anchor);
+          if (before !== operation) continue;
+          if (!controller.signal.aborted) records = latest;
+          return;
+        }
+      },
+      (connected) => (live = connected),
+    );
+    return () => controller.abort();
+  });
+
+  async function run(action: () => Promise<void>) {
+    busy = true;
+    message = '';
+    try {
+      await action();
+    } catch (error) {
+      message = error instanceof Error ? error.message : 'Could not reach Hours.';
+    } finally {
+      busy = false;
+    }
+  }
+
+  function discard() {
+    return !dirty || confirm('Discard the unsaved activity?');
+  }
+  function load(date: Date, next: Period = period) {
+    if (busy || !discard()) return;
+    operation = run(async () => {
+      const result = await read(token, date);
+      sessionStorage.hoursToken = token;
+      signedIn = true;
+      dirty = false;
+      anchor = new Date(date);
+      period = next;
+      records = result;
+    });
+  }
+  async function save(markdown: string) {
+    if (busy) return false;
+    let saved = false;
+    operation = run(async () => {
+      const result = await write(token, days[0], markdown);
+      records = { ...records, [days[0].date]: result.data };
+      if (result.conflict)
+        message = 'Another device saved changes. Review the updated rows before retrying.';
+      else saved = true;
+    });
+    await operation;
+    return saved;
+  }
+  function signOut() {
+    if (!discard()) return;
+    sessionStorage.removeItem('hoursToken');
+    signedIn = dirty = live = false;
+    token = message = fallback = '';
+    records = {};
+    period = 'day';
+  }
+  async function copy() {
+    const text = spreadsheet(days);
+    if (!text) {
+      copyStatus = 'No activities to copy.';
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      copyStatus = 'Copied to clipboard.';
+    } catch {
+      fallback = text;
+      copyStatus = 'Select and copy the text below.';
+    }
+  }
+</script>
+
+<div class="mx-auto max-w-3xl px-4 pb-12 sm:px-8">
+  <header class="mb-5 flex items-center justify-between border-b py-4">
+    <h1 class="flex items-center gap-2 text-2xl font-bold tracking-tight">
+      <Clock3 class="size-8 rounded-full bg-primary p-1 text-primary-foreground" />Hours
+    </h1>
+    {#if signedIn}
+      <div class="flex items-center gap-3">
+        <span role="status" class="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span class="size-2 rounded-full {live ? 'bg-emerald-600' : 'bg-gray-400'}"></span>{live
+            ? 'Live'
+            : 'Connecting…'}
+        </span>
+        <Button variant="ghost" class="h-10 text-muted-foreground" disabled={busy} onclick={signOut}>
+          <LogOut />Sign out
+        </Button>
+      </div>
+    {/if}
+  </header>
+  {#if !signedIn}
+    <form
+      id="login"
+      inert={busy}
+      class="panel mx-auto mt-[12vh] max-w-sm space-y-5 p-6"
+      onsubmit={(event) => {
+        event.preventDefault();
+        token = token.trim();
+        load(new Date());
+      }}
+    >
+      <h2>Sign in to Hours</h2>
+      <label>
+        Access token<Input
+          id="token"
+          type="password"
+          required
+          autocomplete="current-password"
+          class="h-11"
+          bind:value={token}
+        />
+      </label>
+      <p class="eyebrow font-normal">
+        Use your server’s HOURS_TOKEN. It stays in this tab until you sign out or close it.
+      </p>
+      {#if message}<p role="alert">{message}</p>{/if}
+      <Button type="submit" class="h-11 w-full">{busy ? 'Signing in…' : 'Sign in'}</Button>
+    </form>
+  {:else}
+    <main inert={busy} aria-busy={busy} class="space-y-4">
+      <div role="group" aria-label="Time period" class="grid grid-cols-3 rounded-xl bg-stone-200/80 p-1">
+        {#each periods as option}
+          <Button
+            variant="ghost"
+            value={option}
+            aria-label={labels[option]}
+            aria-describedby="{option}-total"
+            aria-pressed={period === option}
+            class="h-14 flex-col gap-0.5 px-1 font-semibold text-muted-foreground aria-pressed:border-blue-300 aria-pressed:bg-blue-50 aria-pressed:text-primary aria-pressed:shadow-sm"
+            onclick={() => load(anchor, option)}
+          >
+            {labels[option]}
+            <span id="{option}-total" class="text-[13px] leading-4 font-medium">
+              {total(ranges[option])}
+            </span>
+          </Button>
+        {/each}
+      </div>
+      <nav class="flex items-center gap-1.5">
+        <h2 class="mr-auto leading-tight" id="range">{title(days, period)}</h2>
+        <Button variant="outline" class="h-10" onclick={() => load(new Date())}>Today</Button>
+        <Button
+          variant="outline"
+          size="icon"
+          class="size-10"
+          aria-label="Previous {period}"
+          onclick={() => load(advance(anchor, period, -1))}
+        >
+          <ChevronLeft />
+        </Button>
+        <Button
+          variant="outline"
+          size="icon"
+          class="size-10"
+          id="next"
+          aria-label="Next {period}"
+          onclick={() => load(advance(anchor, period, 1))}
+        >
+          <ChevronRight />
+        </Button>
+      </nav>
+      <section class="panel">
+        <div class="flex items-center justify-between p-4 sm:p-5">
+          <div>
+            <span class="eyebrow capitalize">{period} <span class="lowercase">total</span></span><strong
+              id="total"
+              class="mt-0.5 block text-3xl font-semibold tracking-tight"
+            >
+              {total(days)}
+            </strong>
+          </div>
+          <Button
+            variant="outline"
+            id="export"
+            class="h-10"
+            disabled={invalid}
+            onclick={() => {
+              copyStatus = fallback = '';
+              dialog?.showModal();
+            }}
+          >
+            <Copy />Export
+          </Button>
+        </div>
+        {#if period !== 'day'}<Calendar {days} {anchor} open={(date) => load(date, 'day')} />{/if}
+      </section>
+      {#if message}<p role="alert">{message}</p>{/if}
+      {#if period === 'day'}
+        {#key anchor}<Daily day={days[0]} {save} bind:dirty />{/key}
+      {:else}
+        <p class="text-center text-sm text-muted-foreground">
+          Choose a day to view or edit its activities.
+        </p>
+      {/if}
+    </main>
+    <dialog
+      bind:this={dialog}
+      class="panel m-auto w-[min(24rem,90vw)] space-y-4 p-6 backdrop:bg-black/30"
+      aria-labelledby="export-title"
+    >
+      <h2 id="export-title">Export to Google Sheets</h2>
+      <p class="eyebrow">Copy the activities, then paste them into your sheet.</p>
+      <Button id="copyPeriod" class="h-11 w-full" onclick={copy}><Copy />Copy {period}</Button>
+      <p role="status">{copyStatus}</p>
+      {#if fallback}<textarea
+          class="w-full rounded-lg border p-2"
+          aria-label="Spreadsheet data"
+          readonly
+          value={fallback}></textarea>{/if}
+      <Button id="close" variant="outline" class="h-10 w-full" onclick={() => dialog?.close()}>
+        Close
+      </Button>
+    </dialog>
+  {/if}
+</div>

@@ -1,0 +1,58 @@
+@import 'tailwindcss';
+
+@font-face {
+  font-family: 'Geist Variable';
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?inline') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: 'Geist Variable', system-ui, sans-serif;
+  --color-background: #fff;
+  --color-foreground: #27251f;
+  --color-primary: #174fc4;
+  --color-primary-foreground: white;
+  --color-muted: #f2f0eb;
+  --color-muted-foreground: #6c6962;
+  --color-input: #dcd9d2;
+  --color-border: #e5e2db;
+  --color-ring: var(--color-primary);
+  --color-destructive: #b91c1c;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-[#f8f7f4] font-sans text-foreground antialiased;
+  }
+  main {
+    @apply tabular-nums;
+  }
+  button:enabled {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline-color: var(--color-ring);
+  }
+  label {
+    @apply grid gap-1.5 text-sm font-medium;
+  }
+  h2 {
+    @apply font-semibold tracking-tight text-lg sm:text-xl;
+  }
+  [role='alert'] {
+    @apply text-sm text-destructive;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-2xl border bg-white shadow-xs;
+  }
+  .eyebrow {
+    @apply text-muted-foreground text-sm font-medium;
+  }
+}
