@@ -30,7 +30,8 @@
         day: 'numeric',
       })}, {duration}"
       aria-current={day.date === today ? 'date' : undefined}
-      onclick={() => open(day.local)}
+      aria-pressed={selected}
+      onclick={() => !selected && open(day.local)}
     >
       <span class="text-base {day.date > today && !selected ? 'font-normal text-gray-500' : ''}">
         {day.local.getDate()}

@@ -38,6 +38,7 @@
   }
   const ranges = $derived({ day: range('day'), week: range('week'), month: range('month') });
   const days = $derived(ranges[period]);
+  const selectedDay = $derived(ranges.day[0]);
   const invalid = $derived(days.some((d) => d.invalid));
   function total(items: Day[]) {
     return items.some((d) => d.invalid)
@@ -106,8 +107,8 @@
     if (busy) return false;
     let saved = false;
     operation = run(async () => {
-      const result = await write(token, days[0], markdown);
-      records = { ...records, [days[0].date]: result.data };
+      const result = await write(token, selectedDay, markdown);
+      records = { ...records, [selectedDay.date]: result.data };
       if (result.conflict)
         message = 'Another device saved changes. Review the updated rows before retrying.';
       else saved = true;
@@ -251,16 +252,16 @@
             <Copy />Export
           </Button>
         </div>
-        {#if period !== 'day'}<Calendar {days} {anchor} open={(date) => load(date, 'day')} />{/if}
+        {#if period !== 'day'}<Calendar {days} {anchor} open={(date) => load(date)} />{/if}
       </section>
       {#if message}<p role="alert">{message}</p>{/if}
-      {#if period === 'day'}
-        {#key anchor}<Daily day={days[0]} {save} bind:dirty />{/key}
-      {:else}
-        <p class="text-center text-sm text-muted-foreground">
-          Choose a day to view or edit its activities.
-        </p>
+      {#if period !== 'day'}
+        <h2 class="flex items-baseline justify-between gap-2 pt-2" aria-live="polite">
+          {title(ranges.day, 'day')}
+          <span class="text-base text-primary">{total(ranges.day)}</span>
+        </h2>
       {/if}
+      {#key anchor}<Daily day={selectedDay} {save} bind:dirty />{/key}
     </main>
     <dialog
       bind:this={dialog}
