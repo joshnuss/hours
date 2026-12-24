@@ -5,6 +5,8 @@
   import { Input } from '#lib/components/ui/input/index.js';
   import Daily from '#lib/Daily.svelte';
   import Calendar from '#lib/Calendar.svelte';
+  import Sheet from '#lib/Sheet.svelte';
+  import Confirm from '#lib/Confirm.svelte';
   import {
     advance,
     datesFor,
@@ -32,7 +34,8 @@
   let message = $state(''),
     copyStatus = $state(''),
     fallback = $state('');
-  let dialog = $state<HTMLDialogElement>();
+  let dialog = $state<Sheet>();
+  let confirmation = $state<Confirm>();
   function range(option: Period) {
     return datesFor(anchor, option).map((date) => parseDay(date, records[iso(date)]));
   }
@@ -88,11 +91,8 @@
     }
   }
 
-  function discard() {
-    return !dirty || confirm('Discard the unsaved activity?');
-  }
-  function load(date: Date, next: Period = period) {
-    if (busy || !discard()) return;
+  async function load(date: Date, next: Period = period) {
+    if (busy || (dirty && !(await confirmation?.discard()))) return;
     operation = run(async () => {
       const result = await read(token, date);
       sessionStorage.hoursToken = token;
@@ -116,8 +116,8 @@
     await operation;
     return saved;
   }
-  function signOut() {
-    if (!discard()) return;
+  async function signOut() {
+    if (dirty && !(await confirmation?.discard())) return;
     sessionStorage.removeItem('hoursToken');
     signedIn = dirty = live = false;
     token = message = fallback = '';
@@ -246,7 +246,7 @@
             disabled={invalid}
             onclick={() => {
               copyStatus = fallback = '';
-              dialog?.showModal();
+              dialog?.show();
             }}
           >
             <Copy />Export
@@ -263,23 +263,16 @@
       {/if}
       {#key anchor}<Daily day={selectedDay} {save} bind:dirty />{/key}
     </main>
-    <dialog
-      bind:this={dialog}
-      class="panel m-auto w-[min(24rem,90vw)] space-y-4 p-6 backdrop:bg-black/30"
-      aria-labelledby="export-title"
-    >
-      <h2 id="export-title">Export to Google Sheets</h2>
-      <p class="eyebrow">Copy the activities, then paste them into your sheet.</p>
+    <Confirm bind:this={confirmation} />
+    <Sheet bind:this={dialog} title="Export to Google Sheets">
+      <p class="text-muted-foreground">Copy the activities for {title(days, period)}, then paste them into your sheet.</p>
       <Button id="copyPeriod" class="h-11 w-full" onclick={copy}><Copy />Copy {period}</Button>
-      <p role="status">{copyStatus}</p>
+      {#if copyStatus}<p role="status">{copyStatus}</p>{/if}
       {#if fallback}<textarea
           class="w-full rounded-lg border p-2"
           aria-label="Spreadsheet data"
           readonly
           value={fallback}></textarea>{/if}
-      <Button id="close" variant="outline" class="h-10 w-full" onclick={() => dialog?.close()}>
-        Close
-      </Button>
-    </dialog>
+    </Sheet>
   {/if}
 </div>

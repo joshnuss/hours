@@ -4,6 +4,7 @@
   import { ArrowDown, ArrowUp, Trash2, GripVertical, Check } from '@lucide/svelte';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
+  import Confirm from './Confirm.svelte';
   import { minutes, time, move, change, type Day, type Entry } from './journal';
 
   let {
@@ -17,6 +18,7 @@
     error = $state('');
   let editing = $state<{ entry: Entry; revision: number }>();
   let input = $state<HTMLInputElement | null>(null);
+  let confirmation: Confirm;
   const stale = $derived(editing && editing.revision !== day.revision);
   $effect(() => {
     dirty = !!(activity || duration);
@@ -26,13 +28,14 @@
     activity = duration = error = '';
     editing = undefined;
   }
-  function edit(entry: Entry) {
+  async function edit(entry: Entry) {
     if (editing?.entry.line === entry.line) {
       input?.focus();
       return;
     }
-    if (dirty && !confirm('Discard the unsaved activity?')) return;
-    editing = { entry, revision: day.revision };
+    const revision = day.revision;
+    if (dirty && !(await confirmation.discard())) return;
+    editing = { entry, revision };
     activity = entry.activity;
     duration = entry.duration;
     error = '';
@@ -48,9 +51,14 @@
     if (stale) return;
     if (await save(change(day, editing?.entry, activity.trim(), value))) reset();
   }
-  function remove(entry: Entry) {
-    if (confirm(`Remove “${entry.activity}”?`))
-      save(day.lines.filter((_, i) => i !== entry.line).join(''));
+  async function remove(entry: Entry) {
+    const revision = day.revision;
+    if (!(await confirmation.ask('Remove activity?', `Remove “${entry.activity}” (${time(entry.minutes)}) from this day?`, 'Remove'))) return;
+    if (revision !== day.revision) {
+      error = 'This day changed. Review the latest activities before removing one.';
+      return;
+    }
+    save(day.lines.filter((_, i) => i !== entry.line).join(''));
   }
 
   let drag = $state<{ from: number; to: number; offset: number; height: number }>();
@@ -137,6 +145,7 @@
   }
 </script>
 
+<Confirm bind:this={confirmation} />
 {#if day.invalid}
   <p role="alert">Check line {day.invalid} on desktop and sync the corrected file.</p>
 {/if}
@@ -158,7 +167,7 @@
           id="duration"
           bind:value={duration}
           required
-          placeholder="1h 30m"
+          placeholder="time:"
           class="h-11 bg-white"
           autocapitalize="off"
         />
