@@ -362,7 +362,7 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
   await app.getByText('Date', { exact: true }).waitFor();
   assert.match(await app.locator('caption').innerText(), /Feb 28.*Mar 1, 2020/);
   assert.equal(await app.locator('tbody tr').count(), 1);
-  assert.equal(await app.locator('tbody td').first().innerText(), 'Saturday, Feb 29, 2020');
+  assert.equal(await app.locator('tbody td').first().innerText(), 'Saturday, Feb 29');
   assert.doesNotMatch(await app.locator('table').innerText(), /Café/);
   const added = await call(
     'hours_add',
@@ -442,7 +442,7 @@ async function exerciseMcp(t, origin, page, post, ceremony) {
     'Edited',
   );
   assert.equal(await app.locator('del').innerText(), '1h 00m');
-  assert.equal(await app.locator('tbody td').last().innerText(), '1h 00m\n30m');
+  assert.match(await app.locator('tbody td').last().innerText(), /^1h 00m *30m$/);
   assert.equal(await app.locator('tfoot td').innerText(), '45m');
   assert.equal(shortened.total, 45);
   assert.equal((await desktop()).markdown, '# Notes\r\n\r\n- 15m Walk\r\n- 30m Design  \r\n');

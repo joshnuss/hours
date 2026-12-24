@@ -23,12 +23,13 @@
 
   const date = (iso: string) => new Date(`${iso}T12:00:00`);
   const format = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
-  const weekday = new Intl.DateTimeFormat('en-US', {
+  const dayLabel = {
     weekday: 'long',
     month: 'short',
     day: 'numeric',
-    year: 'numeric',
-  });
+  } as const;
+  const weekday = new Intl.DateTimeFormat('en-US', { ...dayLabel, year: 'numeric' });
+  const rangeDay = new Intl.DateTimeFormat('en-US', dayLabel);
   const change = $derived(meta?.modification);
   const days = $derived(result && 'days' in result ? result.days : result ? [result] : []);
   const start = $derived(meta?.start ?? days[0]?.date);
@@ -63,7 +64,7 @@
                   <del>{change.activity}</del>
                 {:else}
                   {#if change.oldActivity && change.oldActivity !== change.activity}
-                    <del>{change.oldActivity}</del>
+                    <del class="block">{change.oldActivity}</del>
                   {/if}
                   {change.activity}
                   {#if change.op === 'move'}
@@ -78,7 +79,7 @@
                   <del>{time(change.minutes)}</del>
                 {:else}
                   {#if change.oldMinutes !== undefined && change.oldMinutes !== change.minutes}
-                    <del>{time(change.oldMinutes)}</del>
+                    <del class="mr-2">{time(change.oldMinutes)}</del>
                   {/if}
                   {change.op === 'add' ? '+' : ''}{time(change.minutes)}
                 {/if}
@@ -113,7 +114,7 @@
         {:else}
           {#each days as day}
             <tr>
-              <td>{weekday.format(date(day.date))}</td><td>
+              <td>{rangeDay.format(date(day.date))}</td><td>
                 {day.invalid ? 'Check times' : time(day.total)}
               </td>
             </tr>
@@ -130,7 +131,6 @@
 <style>
   del {
     color: var(--color-muted-foreground);
-    display: block;
   }
   tr:has(del) td {
     vertical-align: bottom;
