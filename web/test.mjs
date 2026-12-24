@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chromium, devices } from 'playwright';
+import { chromium, devices, request } from 'playwright';
 import { startJournal } from './fixture.mjs';
 
 test('live calendar totals and draft-safe edits against the Hours server', async (t) => {
@@ -10,7 +10,7 @@ test('live calendar totals and draft-safe edits against the Hours server', async
   const page = await browser.newPage({ ...devices['Pixel 5'], timezoneId: 'America/Toronto' });
   page.setDefaultTimeout(6000);
   await page.clock.setFixedTime(new Date('2027-01-01T02:00:00Z'));
-  const headers = { Authorization: 'Bearer fixture' };
+  const headers = { Origin: origin };
   const url = `${origin}/api/days/2026-12-31`;
   const read = async () => (await page.request.get(url, { headers })).json();
   async function update(markdown) {
@@ -20,6 +20,56 @@ test('live calendar totals and draft-safe edits against the Hours server', async
   }
   const button = (name) => page.getByRole('button', { name, exact: true }).tap();
   assert.equal((await page.request.get(`${origin}/api/events`, { timeout: 2000 })).status(), 401);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  await page.goto(origin);
+  await page.getByLabel('Setup code').fill('incorrect');
+  await button('Create passkey');
+  await page.getByText('Check the server setup code.').waitFor();
+  await page.getByLabel('Setup code').fill(process.env.HOURS_SETUP_CODE);
+  await button('Create passkey');
+  await page.getByText('Live', { exact: true }).waitFor();
+  await button('Sign out');
+  await page.getByText('Sign in with passkey').waitFor();
+  assert.equal((await page.request.get(url)).status(), 401);
+
+  const cli = await request.newContext({ baseURL: origin });
+  t.after(() => cli.dispose());
+  const pending = await cli.post('/api/auth/device/start', { data: { name: 'Test desktop' } });
+  const { id, code, pollSecret } = await pending.json();
+  await page.goto(`${origin}/cli?device=${id}`);
+  await page.getByText(code, { exact: true }).waitFor();
+  const poll = () => cli.post('/api/auth/device/poll', { data: { id, pollSecret } });
+  assert.equal((await poll()).status(), 202);
+  await button('Approve with passkey');
+  await page.getByText('Device approved').waitFor();
+  assert.equal((await page.request.get(url)).status(), 401);
+  const { token } = await (await poll()).json();
+  const cliRead = () => cli.get(url, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal((await cliRead()).status(), 200);
+  assert.equal((await poll()).status(), 404);
+  await page.goto(origin);
+  await button('Sign in with passkey');
+  await button('Connected devices');
+  await page.getByText('Test desktop').waitFor();
+  await button('Revoke');
+  await page
+    .getByRole('dialog', { name: 'Revoke access?' })
+    .getByRole('button', { name: 'Revoke' })
+    .tap();
+  await page.getByText(/No connected devices/).waitFor();
+  assert.equal((await cliRead()).status(), 401);
+  await button('Close');
   await update('# Work\r\n- 1h Planning');
   for (const [date, markdown] of [
     ['2026-12-01', '- 3h Reports'],
@@ -31,9 +81,7 @@ test('live calendar totals and draft-safe edits against the Hours server', async
     });
     assert.equal(response.status(), 200);
   }
-  await page.goto(origin);
-  await page.fill('#token', 'fixture');
-  await page.tap('#login button');
+  await page.reload();
   await page.getByText('Live', { exact: true }).waitFor();
   await button('Edit Planning');
   await page.fill('#activity', 'My draft');
@@ -94,7 +142,10 @@ test('live calendar totals and draft-safe edits against the Hours server', async
   assert.deepEqual(await totals(), ['45m', '2h 45m', '3h 45m']);
   await button('Fri, Jan 1, 2:00');
   await page.getByRole('button', { name: 'Edit Launch' }).waitFor();
-  assert.equal(await page.locator('#days.week [aria-pressed=true]').getAttribute('aria-label'), 'Fri, Jan 1, 2:00');
+  assert.equal(
+    await page.locator('#days.week [aria-pressed=true]').getAttribute('aria-label'),
+    'Fri, Jan 1, 2:00',
+  );
   assert.deepEqual(await totals(), ['2h', '2h 45m', '2h']);
   await button('Edit Launch');
   await page.fill('#duration', '30m');

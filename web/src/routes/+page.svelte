@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Clock3, ChevronLeft, ChevronRight, Copy, LogOut } from '@lucide/svelte';
+  import { Clock3, ChevronLeft, ChevronRight, Copy, LogOut, Fingerprint } from '@lucide/svelte';
+  import Devices from '#lib/Devices.svelte';
+  import { auth, passkey } from '#lib/passkey.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
   import Daily from '#lib/Daily.svelte';
@@ -19,11 +21,12 @@
     type RecordDay,
     type Period,
   } from '#lib/journal.js';
-  import { read, write, subscribe } from '#lib/api.js';
+  import { read, write, subscribe, SessionExpired } from '#lib/api.js';
 
   const periods = ['day', 'week', 'month'] as const;
   const labels = { day: 'Daily', week: 'Weekly', month: 'Monthly' };
-  let token = $state(''),
+  let registered = $state<boolean>(),
+    setupCode = $state(''),
     signedIn = $state(false),
     busy = $state(false),
     live = $state(false),
@@ -51,15 +54,44 @@
   let operation: Promise<void> | undefined;
 
   onMount(() => {
-    token = sessionStorage.hoursToken || '';
-    if (token) load(new Date());
+    sessionStorage.removeItem('hoursToken');
+    checkSession();
   });
+
+  function checkSession() {
+    return run(async () => {
+      const status = await auth('status');
+      registered = status.registered;
+      if (status.signedIn) await openJournal();
+    });
+  }
+
+  async function openJournal() {
+    records = await read(anchor);
+    signedIn = true;
+  }
+
+  function signIn() {
+    return run(async () => {
+      await passkey(registered ? {} : { setupCode: setupCode.trim() });
+      registered = true;
+      setupCode = '';
+      await openJournal();
+    });
+  }
+
+  function expired() {
+    document
+      .querySelectorAll('dialog[open]')
+      .forEach((dialog) => (dialog as HTMLDialogElement).close());
+    signedIn = live = false;
+    message = 'Sign in again to continue.';
+  }
 
   $effect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
     subscribe(
-      token,
       controller.signal,
       async () => {
         // A save or navigation can start while the background request is in flight.
@@ -68,13 +100,16 @@
           const before = operation;
           await before;
           if (controller.signal.aborted) return;
-          const latest = await read(token, anchor);
+          const latest = await read(anchor);
           if (before !== operation) continue;
           if (!controller.signal.aborted) records = latest;
           return;
         }
       },
       (connected) => (live = connected),
+      () => {
+        if (!controller.signal.aborted) expired();
+      },
     );
     return () => controller.abort();
   });
@@ -85,6 +120,7 @@
     try {
       await action();
     } catch (error) {
+      if (error instanceof SessionExpired) expired();
       message = error instanceof Error ? error.message : 'Could not reach Hours.';
     } finally {
       busy = false;
@@ -94,9 +130,7 @@
   async function load(date: Date, next: Period = period) {
     if (busy || (dirty && !(await confirmation?.discard()))) return;
     operation = run(async () => {
-      const result = await read(token, date);
-      sessionStorage.hoursToken = token;
-      signedIn = true;
+      const result = await read(date);
       dirty = false;
       anchor = new Date(date);
       period = next;
@@ -107,7 +141,7 @@
     if (busy) return false;
     let saved = false;
     operation = run(async () => {
-      const result = await write(token, selectedDay, markdown);
+      const result = await write(selectedDay, markdown);
       records = { ...records, [selectedDay.date]: result.data };
       if (result.conflict)
         message = 'Another device saved changes. Review the updated rows before retrying.';
@@ -118,11 +152,14 @@
   }
   async function signOut() {
     if (dirty && !(await confirmation?.discard())) return;
-    sessionStorage.removeItem('hoursToken');
-    signedIn = dirty = live = false;
-    token = message = fallback = '';
-    records = {};
-    period = 'day';
+    await run(async () => {
+      await auth('logout', {});
+      signedIn = dirty = live = false;
+      message = fallback = '';
+      records = {};
+      anchor = new Date();
+      period = 'day';
+    });
   }
   async function copy() {
     const text = spreadsheet(days);
@@ -146,14 +183,21 @@
       <Clock3 class="size-8 rounded-full bg-primary p-1 text-primary-foreground" />Hours
     </h1>
     {#if signedIn}
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-1 sm:gap-3">
         <span role="status" class="flex items-center gap-1.5 text-xs text-muted-foreground">
           <span class="size-2 rounded-full {live ? 'bg-emerald-600' : 'bg-gray-400'}"></span>{live
             ? 'Live'
             : 'Connecting…'}
         </span>
-        <Button variant="ghost" class="h-10 text-muted-foreground" disabled={busy} onclick={signOut}>
-          <LogOut />Sign out
+        <Devices />
+        <Button
+          variant="ghost"
+          aria-label="Sign out"
+          class="h-11 text-muted-foreground"
+          disabled={busy}
+          onclick={signOut}
+        >
+          <LogOut /><span class="hidden min-[375px]:inline">Sign out</span>
         </Button>
       </div>
     {/if}
@@ -165,30 +209,49 @@
       class="panel mx-auto mt-[12vh] max-w-sm space-y-5 p-6"
       onsubmit={(event) => {
         event.preventDefault();
-        token = token.trim();
-        load(new Date());
+        if (registered === undefined) checkSession();
+        else signIn();
       }}
     >
-      <h2>Sign in to Hours</h2>
-      <label>
-        Access token<Input
-          id="token"
-          type="password"
-          required
-          autocomplete="current-password"
-          class="h-11"
-          bind:value={token}
-        />
-      </label>
-      <p class="eyebrow font-normal">
-        Use your server’s HOURS_TOKEN. It stays in this tab until you sign out or close it.
-      </p>
+      <Fingerprint class="size-10 text-primary" />
+      <h2>{registered === false ? 'Set up Hours' : 'Sign in to Hours'}</h2>
+      {#if registered === false}
+        <p class="eyebrow font-normal">
+          Enter your server’s one-time setup code to create a passkey for this journal.
+        </p>
+        <label>
+          Setup code<Input
+            type="password"
+            required
+            autocomplete="off"
+            class="h-11"
+            bind:value={setupCode}
+          />
+        </label>
+      {:else if registered}
+        <p class="eyebrow font-normal">
+          Use your fingerprint, face, or device PIN to unlock your journal.
+        </p>
+      {/if}
       {#if message}<p role="alert">{message}</p>{/if}
-      <Button type="submit" class="h-11 w-full">{busy ? 'Signing in…' : 'Sign in'}</Button>
+      <Button type="submit" disabled={busy} class="h-11 w-full">
+        {busy
+          ? 'Please wait…'
+          : registered === undefined
+            ? 'Try again'
+            : registered
+              ? 'Sign in with passkey'
+              : 'Create passkey'}
+      </Button>
     </form>
-  {:else}
-    <main inert={busy} aria-busy={busy} class="space-y-4">
-      <div role="group" aria-label="Time period" class="grid grid-cols-3 rounded-xl bg-stone-200/80 p-1">
+  {/if}
+  {#if signedIn || dirty}
+    <main hidden={!signedIn} inert={busy} aria-busy={busy} class="space-y-4">
+      <div
+        role="group"
+        aria-label="Time period"
+        class="grid grid-cols-3 rounded-xl bg-stone-200/80 p-1"
+      >
         {#each periods as option}
           <Button
             variant="ghost"
@@ -232,10 +295,9 @@
       <section class="panel">
         <div class="flex items-center justify-between p-4 sm:p-5">
           <div>
-            <span class="eyebrow capitalize">{period} <span class="lowercase">total</span></span><strong
-              id="total"
-              class="mt-0.5 block text-3xl font-semibold tracking-tight"
-            >
+            <span class="eyebrow capitalize">
+              {period} <span class="lowercase">total</span>
+            </span><strong id="total" class="mt-0.5 block text-3xl font-semibold tracking-tight">
               {total(days)}
             </strong>
           </div>
@@ -265,7 +327,9 @@
     </main>
     <Confirm bind:this={confirmation} />
     <Sheet bind:this={dialog} title="Export to Google Sheets">
-      <p class="text-muted-foreground">Copy the activities for {title(days, period)}, then paste them into your sheet.</p>
+      <p class="text-muted-foreground">
+        Copy the activities for {title(days, period)}, then paste them into your sheet.
+      </p>
       <Button id="copyPeriod" class="h-11 w-full" onclick={copy}><Copy />Copy {period}</Button>
       {#if copyStatus}<p role="status">{copyStatus}</p>{/if}
       {#if fallback}<textarea
