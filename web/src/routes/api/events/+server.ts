@@ -1,4 +1,4 @@
-import { latestRevision, onChange } from '#lib/server/journal.js';
+import { onChange } from '#lib/server/journal.js';
 import { authorized } from '#lib/server/auth.js';
 import type { RequestHandler } from './$types';
 
@@ -19,8 +19,7 @@ export const GET: RequestHandler = (event) => {
         }
         controller.enqueue(Buffer.from(message));
       };
-      const cursor = event.url.searchParams.has('cursor');
-      const refresh = () => send((cursor ? `id: ${latestRevision()}\n` : '') + 'data: refresh\n\n');
+      const refresh = () => send('data: refresh\n\n');
       const unsubscribe = onChange(refresh);
       const heartbeat = setInterval(() => send(': heartbeat\n\n'), 15000);
       stop = () => {

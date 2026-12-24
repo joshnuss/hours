@@ -1,5 +1,7 @@
 import { db } from './database.js';
 
+type FileDay = { date: string; revision: number; markdown: string };
+
 export function validDate(date: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000')) return false;
   const parsed = new Date(date);
@@ -8,7 +10,8 @@ export function validDate(date: string) {
 
 export function readDay(date: string) {
   return (
-    db().prepare('SELECT * FROM edits WHERE date = ? ORDER BY revision DESC LIMIT 1').get(date) ?? {
+    (db().prepare('SELECT * FROM edits WHERE date = ? ORDER BY revision DESC LIMIT 1').get(date) as
+      FileDay | undefined) ?? {
       date,
       markdown: '',
       revision: 0,
@@ -25,15 +28,10 @@ export function readRange(from: string, to: string) {
     ) ORDER BY date
   `,
     )
-    .all(from, to);
+    .all(from, to) as FileDay[];
 }
 
 const listeners = new Set<() => void>();
-
-export function latestRevision() {
-  return db().prepare('SELECT coalesce(max(revision), 0) AS revision FROM edits').get()!
-    .revision as number;
-}
 
 export function onChange(notify: () => void) {
   listeners.add(notify);
@@ -52,5 +50,5 @@ export function saveDay(date: string, markdown: string, revision: number) {
     .run(date, markdown, revision, date);
   if (!result.changes) return { conflict: true, day: readDay(date) };
   for (const notify of listeners) notify();
-  return { conflict: false, day: { date, markdown, revision: result.lastInsertRowid } };
+  return { conflict: false, day: { date, markdown, revision: Number(result.lastInsertRowid) } };
 }

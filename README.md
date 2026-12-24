@@ -83,3 +83,11 @@ Once connected, ask your assistant:
 - “Group this month’s hours by client. List activities without a clear client separately.”
 
 If your assistant supports MCP Apps, try “Open today’s journal in the Hours editor.”
+
+### Activity tools
+
+Both transports use the same six tools. Update the server and local client together and refresh the tool list. Individual activity tools replace `hours_save`.
+
+- Read `hours_day(date)` or `hours_range(start, end)` with YYYY-MM-DD dates. Each day includes its revision, entries with IDs, activities, durations and minutes, and a total in minutes. A nonzero `invalid` marks the first line to correct on desktop before editing.
+- Pass the date and revision to every write. `hours_add` appends an activity and duration (for example, `45m`). `hours_edit` takes one ID and just the fields to change. `hours_move` takes one ID and a zero-based destination `to`. Only `hours_remove` deletes an activity, by ID.
+- Use the IDs from the returned day after each write. IDs expire when the day changes, even after a reorder. If `conflict` is true, nothing was written. Review the returned entries and select the intended activity again before retrying.

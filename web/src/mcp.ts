@@ -9,7 +9,7 @@ document.body.append(document.createComment(license));
 const send = (message: object) => parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
 let id = 0;
 type ResponseMessage = {
-  result?: { structuredContent?: unknown; isError?: boolean };
+  result?: { structuredContent?: unknown; isError?: boolean; content?: { text?: string }[] };
   error?: { message: string };
 };
 const pending = new Map<number, (response: ResponseMessage) => void>();
@@ -32,30 +32,27 @@ function request(method: string, params: object) {
 
 async function call<T>(name: string, args: object): Promise<T> {
   const { result, error } = await request('tools/call', { name, arguments: args });
-  if (/401|unauthorized|revoked/i.test(error?.message ?? ''))
+  const message = error?.message ?? (result?.isError ? result.content?.[0]?.text : '');
+  if (/\b401\b|unauthorized|revoked/i.test(message ?? ''))
     throw new SessionExpired('Reconnect Hours to continue.');
   if (!result?.structuredContent || result.isError)
     throw new Error('Could not access Hours. Check your connection.');
   return result.structuredContent as T;
 }
 
-// MCP Apps hosts relay individual tool results, not an open SSE response.
-// Re-arm after each event or heartbeat; never put a bearer token in the frame.
-const watch: typeof subscribe = async (signal, refresh, status, expired) => {
-  let after = -1;
+// The frame has no credentials for the web event stream. Reuse the visible range read.
+const poll: typeof subscribe = async (signal, refresh, status, expired) => {
+  status(true);
   while (!signal.aborted) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    if (signal.aborted || document.hidden) continue;
     try {
-      const event = await call<{ revision: number; expired?: boolean }>('hours_watch', { after });
-      if (signal.aborted) return;
-      if (event.expired) return expired();
-      if (event.revision !== after) await refresh();
-      after = event.revision;
+      await refresh();
       if (!signal.aborted) status(true);
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof SessionExpired) return expired();
       status(false);
-      await new Promise((resolve) => setTimeout(resolve, 3000));
     }
   }
 };
@@ -64,18 +61,18 @@ const dashboard = mount(Dashboard, {
   target: document.body,
   props: {
     journal: {
-      subscribe: watch,
+      subscribe: poll,
       async read(date) {
         const { days } = await call<{ days: RecordDay[] }>('hours_range', bounds(date));
         return Object.fromEntries(days.map((day) => [day.date, day]));
       },
-      async write({ date, revision }, markdown) {
-        const data = await call<RecordDay & { conflict?: boolean }>('hours_save', {
+      async write({ date, revision }, { op, ...fields }) {
+        const data = await call<RecordDay & { conflict: boolean }>(`hours_${op}`, {
           date,
           revision,
-          markdown,
+          ...fields,
         });
-        return { data, conflict: !!data.conflict };
+        return { data, conflict: data.conflict };
       },
     },
   },

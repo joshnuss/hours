@@ -5,13 +5,13 @@
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
   import Confirm from './Confirm.svelte';
-  import { minutes, time, move, change, type Day, type Entry } from './journal';
+  import { minutes, time, type Change, type Day, type Entry } from './journal';
 
   let {
     day,
     save,
     dirty = $bindable(false),
-  }: { day: Day; save: (markdown: string) => Promise<boolean>; dirty: boolean } = $props();
+  }: { day: Day; save: (change: Change) => Promise<boolean>; dirty: boolean } = $props();
   let activity = $state(''),
     duration = $state(''),
     reordering = $state(false),
@@ -29,7 +29,7 @@
     editing = undefined;
   }
   async function edit(entry: Entry) {
-    if (editing?.entry.line === entry.line) {
+    if (editing?.entry.id === entry.id) {
       input?.focus();
       return;
     }
@@ -49,7 +49,11 @@
       return;
     }
     if (stale) return;
-    if (await save(change(day, editing?.entry, activity.trim(), value))) reset();
+    const fields = { activity: activity.trim(), duration: value };
+    const saved = await save(
+      editing ? { op: 'edit', id: editing.entry.id, ...fields } : { op: 'add', ...fields },
+    );
+    if (saved) reset();
   }
   async function remove(entry: Entry) {
     const revision = day.revision;
@@ -58,7 +62,7 @@
       error = 'This day changed. Review the latest activities before removing one.';
       return;
     }
-    save(day.lines.filter((_, i) => i !== entry.line).join(''));
+    save({ op: 'remove', id: entry.id });
   }
 
   let drag = $state<{ from: number; to: number; offset: number; height: number }>();
@@ -113,7 +117,7 @@
         up.clientY >= bounds.top &&
         up.clientY <= bounds.bottom
       )
-        save(move(day, from, to));
+        save({ op: 'move', id: day.entries[from].id, to });
     }
     function escape(key: KeyboardEvent) {
       if (key.key === 'Escape') finish();
@@ -248,7 +252,7 @@
               style:transform={drag ? `translateY(${shift(i)}px)` : undefined}
               class="relative border-t {drag?.from === i
                 ? 'z-10 bg-blue-50 shadow-md'
-                : editing?.entry.line === entry.line && !stale
+                : editing?.entry.id === entry.id && !stale
                   ? 'bg-blue-50'
                   : 'has-[button.edit:hover]:bg-muted'}"
             >
@@ -288,7 +292,7 @@
                       class="size-11"
                       aria-label="Move up {entry.activity}"
                       disabled={i === 0 || !!drag}
-                      onclick={() => save(move(day, i, i - 1))}
+                      onclick={() => save({ op: 'move', id: entry.id, to: i - 1 })}
                     >
                       <ArrowUp />
                     </Button>
@@ -298,7 +302,7 @@
                       class="size-11"
                       aria-label="Move down {entry.activity}"
                       disabled={i === day.entries.length - 1 || !!drag}
-                      onclick={() => save(move(day, i, i + 1))}
+                      onclick={() => save({ op: 'move', id: entry.id, to: i + 1 })}
                     >
                       <ArrowDown />
                     </Button>

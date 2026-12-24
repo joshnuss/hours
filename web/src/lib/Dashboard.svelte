@@ -10,7 +10,8 @@
     advance,
     datesFor,
     iso,
-    parseDay,
+    localDay,
+    type Change,
     spreadsheet,
     time,
     title,
@@ -48,7 +49,7 @@
   let dialog = $state<Sheet>();
   let confirmation = $state<Confirm>();
   function range(option: Period) {
-    return datesFor(anchor, option).map((date) => parseDay(date, records[iso(date)]));
+    return datesFor(anchor, option).map((date) => localDay(date, records[iso(date)]));
   }
   const ranges = $derived({ day: range('day'), week: range('week'), month: range('month') });
   const days = $derived(ranges[period]);
@@ -136,11 +137,11 @@
       records = result;
     });
   }
-  async function save(markdown: string) {
+  async function save(change: Change) {
     if (busy) return false;
     let saved = false;
     operation = run(async () => {
-      const result = await journal.write(selectedDay, markdown);
+      const result = await journal.write(selectedDay, change);
       records = { ...records, [selectedDay.date]: result.data };
       if (result.conflict)
         message = 'Another device saved changes. Review the updated rows before retrying.';
