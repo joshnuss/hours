@@ -82,9 +82,11 @@ hours login
 
 The CLI prints a link and opens your browser. **Only approve a login you started and whose six digits match your terminal.** The link expires in five minutes. Confirm with your passkey. The CLI never receives the passkey. It saves a separate credential per origin under `$XDG_CONFIG_HOME/hours` (default `~/.config/hours`) with owner-only file permissions. Keep this directory private. Run `hours logout` to revoke and remove it, or revoke a lost device in the web app. Browser sign-out does not revoke CLI devices.
 
-Run `hours sync` before editing and after closing your editor. The first sync uploads **all** dated UTF-8 Markdown files in `HOURS_DIR` (default `~/hours`) and downloads missing days. For a trial, use a separate directory and database. Removing a file locally restores it at the next sync. Save an empty file to clear a day everywhere.
+Run `hours watch` in a terminal and leave it running while you edit. It syncs on startup, checks for local saves about once a second and listens for changes from other devices. You can keep editing offline. Hours retries automatically when the server comes back. Press Ctrl+C to stop. For a one-time exchange, run `hours sync` instead.
 
-If two devices edit the same day, sync leaves your draft alone and prints the path of a remote copy. Compare them, edit your normal file and run `hours sync --resolve YYYY-MM-DD`. Another change during review causes a new conflict. Keep `.hours-sync/` private and local: it contains sync state, previous files and conflict copies.
+The first sync uploads **all** dated UTF-8 Markdown files in `HOURS_DIR` (default `~/hours`) and downloads missing days. For a trial, use a separate directory and database. Removing a file locally restores it at the next sync. Save an empty file to clear a day everywhere.
+
+If two devices edit the same day, sync leaves your draft alone and prints the path of a remote copy. Other days keep syncing. Compare the two versions, edit your normal file and run `hours sync --resolve YYYY-MM-DD` in another terminal. Another change during review causes a new conflict. Keep `.hours-sync/` private and local: it contains sync state, previous files and conflict copies.
 
 For a remote assistant, add `https://hours.example.org/mcp` (substitute your server) as a Streamable HTTP connection. Use a client that supports OAuth dynamic registration and S256 PKCE. Start the connection from the assistant, check the exact callback address in Hours, then approve with your passkey. Client names are self-reported. **Approval allows reading and replacing any day in the journal.** Disconnect the assistant in Settings to revoke access immediately. Access tokens last up to one hour and rotating refresh tokens work for up to 30 days from approval.
 

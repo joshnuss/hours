@@ -96,6 +96,10 @@ class Conflict(ValueError):
         super().__init__(f"Concurrent change to {day['date']}")
 
 
+class SyncConflicts(ValueError):
+    pass
+
+
 class Client:
     def __init__(self):
         self.url = origin()
@@ -118,6 +122,8 @@ class Client:
                     raise Conflict(json.load(exc)) from exc
                 if exc.code == 401:
                     raise ValueError('Hours server: 401. Run hours logout and hours login again.') from exc
+                if exc.code == 429 or exc.code >= 500:
+                    raise ConnectionError(f'Hours server: {exc.code} {exc.reason}') from exc
                 raise ValueError(f'Hours server: {exc.code} {exc.reason}') from exc
 
     def save(self, date, markdown, revision):
@@ -139,9 +145,8 @@ def install(path, content, previous, state):
     os.unlink(tmp.name)
 
 
-def exchange(client, path, day, base, state, resolve):
+def exchange(client, path, local, day, base, state, resolve):
     date = day['date']
-    local = path.read_bytes().decode() if path.exists() else None
     if resolve:
         if local is None or 'conflict' not in base:
             raise ValueError(f'No local conflict for {date}')
@@ -164,7 +169,19 @@ def exchange(client, path, day, base, state, resolve):
     return saved
 
 
-def sync(root, resolve=None):
+def day_files(root):
+    return root.glob('[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9].md')
+
+
+def file_stamp(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def sync(root, resolve=None, *, snapshot=None):
     client = Client()
     state = root / '.hours-sync'
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -181,7 +198,7 @@ def sync(root, resolve=None):
             remote = {check_date(d['date']): d for d in client.request()['days']}
             if not origin.exists():
                 origin.write_text(client.url)
-            for path in root.glob('[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9].md'):
+            for path in day_files(root):
                 date = check_date('-'.join(path.relative_to(root).with_suffix('').parts))
                 remote.setdefault(date, dict(date=date, revision=0, markdown=''))
         conflicts = []
@@ -191,8 +208,20 @@ def sync(root, resolve=None):
                 raise ValueError(f'Refusing symlink: {path}')
             meta = state / (date + '.json')
             base = json.loads(meta.read_text()) if meta.exists() else {}
+            if not resolve and 'conflict' in base:
+                # Keep --resolve pinned to the copy the user is reviewing.
+                conflicts.append((path, date, base['conflict']))
+                continue
             try:
-                result = exchange(client, path, day, base, state, resolve)
+                content = path.read_bytes()
+            except FileNotFoundError:
+                content = None
+            if snapshot is not None and file_stamp(path) != snapshot.get(path):
+                # The editor changed this file during the scan. Wait for the next pass.
+                continue
+            local = content.decode() if content is not None else None
+            try:
+                result = exchange(client, path, local, day, base, state, resolve)
                 if base == result:
                     continue
                 base = result
@@ -202,9 +231,11 @@ def sync(root, resolve=None):
                 if not copy.exists():
                     with copy.open('xb') as output:
                         output.write(exc.day['markdown'].encode())
-                conflicts.append(f'Compare {path} with {copy}, then run hours sync --resolve {date}')
+                conflicts.append((path, date, base['conflict']))
             with tempfile.NamedTemporaryFile(mode='w', dir=state, delete=False) as tmp:
                 json.dump(base, tmp)
             os.replace(tmp.name, meta)
         if conflicts:
-            raise ValueError('Conflicts:\n' + '\n'.join(conflicts))
+            raise SyncConflicts('Conflicts:\n' + '\n'.join(
+                f'Compare {path} with {state}/{date}.remote-{revision}.md, then run hours sync --resolve {date}'
+                for path, date, revision in conflicts))

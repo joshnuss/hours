@@ -5,10 +5,12 @@ import importlib.util
 import os
 from pathlib import Path
 import secrets
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from urllib.request import urlopen
@@ -25,17 +27,7 @@ class JournalTests(unittest.TestCase):
         self.a, self.b = root / 'a', root / 'b'
         self.path = Path('2026/12/23.md')
         self.date = '2026-12-23'
-        server = subprocess.Popen(
-            ['node', str(Path(hours.__file__).parent / 'web/build/index.js')],
-            env=dict(os.environ, ORIGIN='http://localhost', HOURS_DB=str(root / 'db'),
-                     HOST='127.0.0.1', PORT='0', BODY_SIZE_LIMIT='4M'),
-            stdout=subprocess.PIPE, text=True)
-        self.addCleanup(server.stdout.close)
-        self.addCleanup(server.wait, timeout=5)
-        self.addCleanup(server.terminate)
-        message = server.stdout.readline().strip()
-        self.assertTrue(message.startswith('Listening on http://127.0.0.1:'), message)
-        url = message.removeprefix('Listening on ').replace('127.0.0.1', 'localhost')
+        url = self.start_server()
         env = patch.dict(os.environ, HOURS_URL=url, XDG_CONFIG_HOME=str(root), HOURS_DIR=str(self.a))
         env.start()
         self.addCleanup(env.stop)
@@ -51,6 +43,73 @@ class JournalTests(unittest.TestCase):
             db.execute('INSERT INTO devices VALUES (?, ?, ?, ?)',
                        ('test', 'Desktop', 0, hashlib.sha256(secret.encode()).hexdigest()))
         self.client = Client()
+
+    def start_server(self, port='0'):
+        self.server = subprocess.Popen(
+            ['node', str(Path(hours.__file__).parent / 'web/build/index.js')],
+            env=dict(os.environ, ORIGIN='http://localhost', HOURS_DB=str(self.a.parent / 'db'),
+                     HOST='127.0.0.1', PORT=port, BODY_SIZE_LIMIT='4M'),
+            stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self.server.stdout.close)
+        self.addCleanup(self.server.wait, timeout=5)
+        self.addCleanup(self.server.kill)
+        message = self.server.stdout.readline().strip()
+        self.assertTrue(message.startswith('Listening on http://127.0.0.1:'), message)
+        return message.removeprefix('Listening on ').replace('127.0.0.1', 'localhost')
+
+    def test_watch_push_pull_and_reconnect(self):
+        path = self.a / self.path
+        path.parent.mkdir(parents=True)
+        path.write_text('desktop draft')
+        first = self.client.save(self.date, 'phone', 0)
+        # CI shells can ignore SIGINT. Match a foreground terminal for this child.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            watcher = subprocess.Popen([sys.executable, hours.__file__, 'watch'])
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        self.addCleanup(watcher.wait, timeout=5)
+        self.addCleanup(watcher.terminate)
+
+        def wait_for(condition):
+            deadline = time.monotonic() + 10
+            while not condition():
+                self.assertIsNone(watcher.poll())
+                self.assertLess(time.monotonic(), deadline, 'Timed out waiting for hours watch')
+                time.sleep(0.1)
+
+        copy = self.a / '.hours-sync' / f"{self.date}.remote-{first['revision']}.md"
+        wait_for(copy.exists)
+        self.assertEqual(copy.read_text(), 'phone')
+        self.client.save(self.date, 'new phone', first['revision'])
+        other = path.with_name('24.md')
+        remote = self.client.save('2026-12-24', 'another day', 0)
+        wait_for(other.exists)
+        self.assertEqual(other.read_text(), 'another day')
+        self.assertEqual(path.read_text(), 'desktop draft')
+        with self.assertRaisesRegex(ValueError, 'Conflicts'):
+            sync(self.a, self.date)
+        self.assertEqual(self.client.request('/' + self.date)['markdown'], 'new phone')
+
+        temp = other.with_suffix('.tmp')
+        temp.write_bytes(b'- 1h Desktop  \r\n')
+        temp.replace(other)
+
+        def saved():
+            return self.client.request('/2026-12-24')
+
+        wait_for(lambda: saved()['markdown'] == '- 1h Desktop  \r\n')
+        self.assertEqual(saved()['revision'], remote['revision'] + 1)
+        self.server.kill()
+        self.server.wait(timeout=5)
+        other.write_text('offline save')
+        time.sleep(2)
+        self.start_server(self.client.url.rsplit(':', 1)[1])
+        wait_for(lambda: saved()['markdown'] == 'offline save')
+        self.client.save('2026-12-25', 'after reconnect', 0)
+        wait_for(other.with_name('25.md').exists)
+        watcher.send_signal(signal.SIGINT)
+        self.assertEqual(watcher.wait(timeout=5), 130)
 
     @unittest.skipUnless(importlib.util.find_spec('mcp'), 'requires the MCP extra')
     def test_mcp_round_trip(self):
