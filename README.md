@@ -29,7 +29,9 @@ Each day lives in `~/hours/YYYY/MM/DD.md`:
 
 ## Web
 
-For phone access, set up HTTPS and set `ORIGIN` to your permanent URL **before creating a passkey**. For local use, run from the repo root with Node.js 24+:
+For phone access, set up HTTPS and run `export ORIGIN=https://hours.example.org` with your exact browser origin (include any custom port, no trailing slash) **before starting Hours**.
+
+From the repo root with Node.js 24+:
 
 ```sh
 npm --prefix web ci && npm --prefix web run build
@@ -38,7 +40,7 @@ echo "$code"
 HOURS_SETUP_CODE="$code" npm --prefix web start
 ```
 
-Open [localhost:8765](http://localhost:8765) or your HTTPS URL. Paste the code and create a passkey. **Keep the passkey, discard the code.** Next time, just run `npm --prefix web start`.
+Open [localhost:8765](http://localhost:8765) **instead of the `127.0.0.1` address in the terminal**, or open your configured HTTPS URL. Paste the code and create a passkey. **Keep the passkey, discard the code.** Next time, just run `npm --prefix web start`.
 
 ## Sync
 
